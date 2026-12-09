@@ -12,20 +12,22 @@ KVC leaderboard must be trained on the KVC dev set only, never on raw Aalto
 data, or its evaluation subjects may be in training. Test sessions keep their
 raw ids because the comparisons file refers to them.
 
-`write_submission` scores the official comparisons with cosine similarity
-of embeddings and writes `<scenario>_predictions.txt` for CodaLab.
+Scoring the official comparisons and writing `<scenario>_predictions.txt`
+for CodaLab is done by the eval harness: `python -m keystroke.eval kvc-score`
+(`keystroke.eval.kvc`). This module only loads the data, quickly, for training.
 """
 from __future__ import annotations
 
-import ast
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Iterator
 
 import numpy as np
 
-from ..keys import code_id, keycode_to_code
-from ..schema import Session, events_from_triples, make_session
+from ...features import code_id
+from ...schema import Session
+from ..keymaps import keycode_to_code
 from ..store import KeystrokeStore, StoreBuilder
+from ._util import session
 
 
 def _load(path) -> dict:
@@ -46,14 +48,13 @@ def iter_sessions(data_dir: str | Path, scenario: str = "desktop",
         for u, sessions in d.items():
             for s, arr in sessions.items():
                 p, r, c = _split(arr)
-                yield make_session(f"kvc-{scenario}:{u}/{s}", f"kvc-{scenario}:{u}",
-                                   events_from_triples(p, r, c), device=scenario, dataset="kvc")
+                yield session(f"kvc-{scenario}:{u}/{s}", f"kvc-{scenario}:{u}", p, r, c,
+                              source="kvc", device=scenario)
     else:
         d = _load(data_dir / f"{scenario}_test_sessions.npy")
         for s, arr in d.items():
             p, r, c = _split(arr)
-            yield make_session(str(s), "unknown",
-                               events_from_triples(p, r, c), device=scenario, dataset="kvc")
+            yield session(str(s), "unknown", p, r, c, source="kvc", device=scenario)
 
 
 def to_store(data_dir: str | Path, scenario: str = "desktop", part: str = "dev") -> KeystrokeStore:
@@ -71,21 +72,3 @@ def to_store(data_dir: str | Path, scenario: str = "desktop", part: str = "dev")
         for s, arr in _load(data_dir / f"{scenario}_test_sessions.npy").items():
             add(str(s), "unknown", arr)
     return b.build()
-
-
-def read_comparisons(data_dir: str | Path, scenario: str) -> list:
-    text = (Path(data_dir) / f"{scenario}_comparisons.txt").read_text().strip()
-    return ast.literal_eval(text)
-
-
-def write_submission(store: KeystrokeStore, embed_fn: Callable[[KeystrokeStore], np.ndarray],
-                     comparisons: list, out_path: str | Path) -> None:
-    """Score each comparison; a side may be one session id or a list (enrollment set)."""
-    emb = embed_fn(store)
-    index = {sid: i for i, sid in enumerate(store.session_ids)}
-    def vec(side):
-        ids = side if isinstance(side, (list, tuple)) else [side]
-        v = emb[[index[str(i)] for i in ids]].mean(0)
-        return v / (np.linalg.norm(v) + 1e-12)
-    scores = [float((vec(a) @ vec(b) + 1.0) / 2.0) for a, b in comparisons]
-    Path(out_path).write_text(str(scores))

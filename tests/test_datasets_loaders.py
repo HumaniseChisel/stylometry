@@ -1,7 +1,7 @@
 import numpy as np
 
-from ksd.keys import code_id
-from ksd.loaders import aalto, kvc
+from keystroke.datasets.loaders import aalto, kvc
+from keystroke.features import code_id
 
 AALTO = (
     "PARTICIPANT_ID\tTEST_SECTION_ID\tSENTENCE\tUSER_INPUT\tKEYSTROKE_ID\tPRESS_TIME\tRELEASE_TIME\tLETTER\tKEYCODE\n"
@@ -14,21 +14,22 @@ AALTO = (
 
 
 def test_aalto_parse(tmp_path):
-    out = aalto.parse_text(AALTO, "desktop")
-    out = {o[0]: o for o in out}
+    out = {o[0]: o for o in aalto.parse_text(AALTO, "desktop")}
     sid = "aalto-desktop:7/100"
     assert set(out) == {sid, "aalto-desktop:7/101"}
-    _, uid, press, release, ids, codes, letters = out[sid]
-    assert uid == "aalto-desktop:7"
+    _, uid, press, release, ids, codes, letters, prompt = out[sid]
+    assert uid == "aalto-desktop:7" and prompt == "Hi."
     assert codes == ["ShiftLeft", "KeyH", "KeyI"]
-    assert ids.tolist() == [code_id(c) for c in codes]
-    assert press.tolist() == [1000, 1050, 1200]
+    assert list(ids) == [code_id(c) for c in codes]
+    assert list(press) == [1000, 1050, 1200]
 
     d = tmp_path / "files"
     d.mkdir()
     (d / "7_keystrokes.txt").write_text(AALTO)
     st = aalto.to_store(d, min_keys=1)
-    assert len(st) == 2 and st.lengths().tolist() in ([3, 1], [1, 3])
+    assert len(st) == 2 and sorted(st.lengths().tolist()) == [1, 3]
+    ss = list(aalto.iter_sessions(d))
+    assert {s.session_id for s in ss} == set(out) and all(s.device == "desktop" for s in ss)
 
 
 def test_kvc_dev(tmp_path):
@@ -38,5 +39,5 @@ def test_kvc_dev(tmp_path):
     st = kvc.to_store(tmp_path, "desktop", "dev")
     assert len(st) == 2 and st.user_ids.tolist() == ["kvc-desktop:u1"] * 2
     assert st.code[:2].tolist() == [code_id("KeyH"), code_id("KeyI")]
-    (tmp_path / "desktop_comparisons.txt").write_text("[('a', 'b'), ('a', 'c')]")
-    assert kvc.read_comparisons(tmp_path, "desktop") == [("a", "b"), ("a", "c")]
+    ss = list(kvc.iter_sessions(tmp_path, "desktop", "dev"))
+    assert ss[0].session_id == "kvc-desktop:u1/s1" and len(ss[0].events) == 4

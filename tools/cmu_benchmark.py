@@ -12,7 +12,7 @@ only ("strict"), so no impostor was seen in training either. The scaled
 Manhattan baseline is scored under exactly the same strict protocol, plus the
 original all-50-impostor protocol as a check that it reproduces 0.096.
 
-    python scripts/cmu_benchmark.py --store data/cmu.npz --out runs/cmu_bench
+    python tools/cmu_benchmark.py --store data/stores/cmu.npz --out runs/cmu_bench
 """
 from __future__ import annotations
 
@@ -24,11 +24,11 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ksd.embed import Embedder  # noqa: E402
-from ksd.metrics import eer  # noqa: E402
-from ksd.splits import save_splits  # noqa: E402
-from ksd.store import KeystrokeStore  # noqa: E402
-from ksd.train import main as train_main  # noqa: E402
+from keystroke.datasets.store import KeystrokeStore  # noqa: E402
+from keystroke.eval.metrics import eer  # noqa: E402
+from keystroke.splits import save  # noqa: E402
+from keystroke.typenet.embedder import TypeNetEmbedder  # noqa: E402
+from keystroke.typenet.train import main as train_main  # noqa: E402
 
 
 def timing_vectors(store: KeystrokeStore) -> np.ndarray:
@@ -57,14 +57,14 @@ def per_subject(scores_fn, subjects, rep_idx, impostor_pool):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--store", default="data/cmu.npz")
+    ap.add_argument("--store", default="data/stores/cmu.npz")
     ap.add_argument("--out", default="runs/cmu_bench")
     ap.add_argument("--folds", type=int, default=5)
     ap.add_argument("--steps", type=int, default=3000)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--extra-train", nargs="*", default=[],
                     help="extra stores (other datasets) added to every fold's training set")
-    ap.add_argument("--train-args", default="", help="extra args passed to ksd.train")
+    ap.add_argument("--train-args", default="", help="extra args passed to keystroke.typenet.train")
     a = ap.parse_args()
 
     out = Path(a.out)
@@ -94,15 +94,15 @@ def main():
         rest = np.setdiff1d(perm, test_users)
         val = rest[:5]
         train = np.setdiff1d(rest, val)
-        sp = {"train": sorted(train.tolist() + extra_users), "val": sorted(val.tolist()),
-              "test": sorted(test_users.tolist()), "seed": a.seed, "source": f"cmu fold {f}"}
-        save_splits(sp, out / f"fold{f}_splits.json")
+        sp = {"dataset": f"cmu-fold{f}", "seed": a.seed, "train": sorted(train.tolist() + extra_users),
+              "val": sorted(val.tolist()), "test": sorted(test_users.tolist())}
+        save(sp, out / f"fold{f}_splits.json")
         run = out / f"fold{f}"
         argv = ["--store", a.store, *a.extra_train, "--splits", str(out / f"fold{f}_splits.json"),
                 "--out", str(run), "--max-len", "16", "--steps", str(a.steps),
                 "--eval-every", str(max(a.steps // 6, 1)), "--seed", str(a.seed + f)] + a.train_args.split()
         train_main(argv)
-        E = Embedder.load(run / "best.pt").embed(store)
+        E = TypeNetEmbedder.load(run / "best.pt").embed(store)
 
         def cos(train_i, test_i):
             t = E[train_i].mean(0)

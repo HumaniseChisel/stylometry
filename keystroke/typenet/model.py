@@ -17,14 +17,14 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .features import N_FEATURES
-from .keys import VOCAB
+from ..datasets.store import N_STORE_FEATURES
+from ..features import VOCAB_SIZE
 
 
 @dataclass
 class ModelConfig:
-    n_features: int = N_FEATURES
-    vocab_size: int = len(VOCAB)
+    n_features: int = N_STORE_FEATURES
+    vocab_size: int = VOCAB_SIZE
     key_dim: int = 32
     hidden: int = 128
     layers: int = 2

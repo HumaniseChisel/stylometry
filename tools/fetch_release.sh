@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Download dataset files attached to a GitHub release of this repo into raw/,
+# Download dataset files attached to a GitHub release of this repo into data/raw/<tag>/,
 # rejoining split parts (name.zip.part00, part01, ...) into name.zip.
-#   scripts/fetch_release.sh [tag]      (default tag: datasets-aalto)
+#   tools/fetch_release.sh [tag]      (default tag: datasets-aalto)
 set -euo pipefail
 TAG="${1:-datasets-aalto}"
 REPO="${REPO:-humanisechisel/stylometry}"
-DEST="$(cd "$(dirname "$0")/.." && pwd)/raw/$TAG"
+DEST="$(cd "$(dirname "$0")/.." && pwd)/data/raw/$TAG"
 mkdir -p "$DEST"
 gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | "\(.id) \(.name) \(.size)"' |
 while read -r id name size; do

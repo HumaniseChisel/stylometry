@@ -1,52 +1,12 @@
-"""KeyboardEvent.code vocabulary and conversions from legacy key identifiers.
+"""Legacy key identifiers -> KeyboardEvent.code (spec 1), US QWERTY layout.
 
-The shared schema stores `code` (physical key, layout independent) and `key`
-(produced character). Models embed `code`. Older datasets only carry a legacy
-JavaScript `keyCode` (Aalto 136M, KVC) or a character (CMU, the v1 app), so
-this module maps those onto `code` assuming a US QWERTY layout.
+Older datasets carry a JavaScript `keyCode` (Aalto 136M, KVC) or only the
+produced character (CMU, BKSD, site v1). The integer vocabulary that models
+embed lives in `keystroke.features` (`code_id`).
 """
 from __future__ import annotations
 
 import string
-
-PAD = "<pad>"
-UNK = "<unk>"
-
-_LETTERS = [f"Key{c}" for c in string.ascii_uppercase]
-_DIGITS = [f"Digit{d}" for d in range(10)]
-_FKEYS = [f"F{i}" for i in range(1, 25)]
-_NUMPAD = [f"Numpad{d}" for d in range(10)] + [
-    "NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide",
-    "NumpadDecimal", "NumpadEnter", "NumpadEqual", "NumpadComma", "NumLock",
-]
-_PUNCT = [
-    "Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash",
-    "Semicolon", "Quote", "Comma", "Period", "Slash", "IntlBackslash",
-    "IntlRo", "IntlYen",
-]
-_CONTROL = [
-    "Space", "Enter", "Backspace", "Tab", "Escape", "CapsLock", "Delete", "Insert",
-    "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight",
-    "MetaLeft", "MetaRight", "ContextMenu",
-    "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
-    "Home", "End", "PageUp", "PageDown", "PrintScreen", "ScrollLock", "Pause",
-    "Lang1", "Lang2", "Convert", "NonConvert", "KanaMode",
-    "AudioVolumeMute", "AudioVolumeDown", "AudioVolumeUp",
-    "MediaPlayPause", "MediaTrackNext", "MediaTrackPrevious", "MediaStop",
-    "Unidentified",
-]
-
-#: Fixed vocabulary. Index 0 is padding, 1 is unknown. Append only, never
-#: reorder: trained embedding tables depend on these indices.
-VOCAB: list[str] = [PAD, UNK] + _LETTERS + _DIGITS + _PUNCT + _CONTROL + _FKEYS + _NUMPAD
-CODE_TO_ID: dict[str, int] = {c: i for i, c in enumerate(VOCAB)}
-PAD_ID = 0
-UNK_ID = 1
-
-
-def code_id(code: str | None) -> int:
-    return CODE_TO_ID.get(code or "", UNK_ID)
-
 
 # --- legacy JavaScript keyCode -> code (US layout) ------------------------
 KEYCODE_TO_CODE: dict[int, str] = {

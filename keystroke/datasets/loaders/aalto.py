@@ -25,9 +25,11 @@ from typing import Iterator
 
 import numpy as np
 
-from ..keys import code_id, keycode_to_code
-from ..schema import Session, events_from_triples, make_session
+from ...features import code_id
+from ...schema import Session
+from ..keymaps import keycode_to_code
 from ..store import KeystrokeStore, StoreBuilder
+from ._util import session
 
 _ALIASES = {
     "participant": ("PARTICIPANT_ID",),
@@ -36,6 +38,7 @@ _ALIASES = {
     "release": ("RELEASE_TIME", "RELEASE_TIME_MS"),
     "keycode": ("KEYCODE", "KEY_CODE"),
     "letter": ("LETTER", "DATA", "KEY"),
+    "sentence": ("SENTENCE",),
 }
 
 
@@ -48,17 +51,18 @@ def _col(header: list[str], name: str) -> int | None:
 
 
 def parse_text(text: str, device: str) -> list[tuple]:
-    """Parse one participant file -> [(sid, uid, press, release, code_ids, codes, letters)]."""
+    """Parse one participant file -> [(sid, uid, press, release, code_ids, codes, letters, prompt)]."""
     rows = list(csv.reader(io.StringIO(text), delimiter="\t", quoting=csv.QUOTE_NONE))
     if not rows:
         return []
     hdr = rows[0]
-    ip, isec, ipr, irl, ikc, ilt = (_col(hdr, n) for n in
-                                    ("participant", "section", "press", "release", "keycode", "letter"))
+    ip, isec, ipr, irl, ikc, ilt, isn = (_col(hdr, n) for n in ("participant", "section", "press",
+                                         "release", "keycode", "letter", "sentence"))
     if None in (ip, isec, ipr, irl, ikc):
         return []
     need = max(ip, isec, ipr, irl, ikc)
     groups: dict[str, list] = {}
+    prompts: dict[str, str] = {}
     uid = None
     for r in rows[1:]:
         if len(r) <= need:
@@ -70,6 +74,8 @@ def parse_text(text: str, device: str) -> list[tuple]:
         uid = r[ip]
         letter = r[ilt] if ilt is not None and len(r) > ilt else ""
         groups.setdefault(r[isec], []).append((p, rl, kc, letter))
+        if isn is not None and len(r) > isn:
+            prompts.setdefault(r[isec], r[isn])
     out = []
     for sec, ks in groups.items():
         ks.sort(key=lambda x: x[0])
@@ -79,7 +85,7 @@ def parse_text(text: str, device: str) -> list[tuple]:
         codes = [keycode_to_code(k[2]) for k in ks]
         out.append((f"aalto-{device}:{uid}/{sec}", f"aalto-{device}:{uid}", press, release,
                     np.array([code_id(c) for c in codes], dtype=np.int16), codes,
-                    [k[3] for k in ks]))
+                    [k[3] for k in ks], prompts.get(sec)))
     return out
 
 
@@ -118,14 +124,14 @@ def _iter_parsed(path, device, max_participants=None, workers=None):
 
 def iter_sessions(path: str | Path, device: str = "desktop",
                   max_participants: int | None = None) -> Iterator[Session]:
-    for sid, uid, press, release, _, codes, letters in _iter_parsed(path, device, max_participants):
-        yield make_session(sid, uid, events_from_triples(press, release, codes, letters),
-                           device=device, dataset=f"aalto-{device}")
+    for sid, uid, press, release, _, codes, letters, prompt in _iter_parsed(path, device, max_participants):
+        yield session(sid, uid, press, release, codes, letters, source=f"aalto-{device}",
+                      device=device, prompt=prompt)
 
 
 def to_store(path: str | Path, device: str = "desktop", max_participants: int | None = None,
              min_keys: int = 10) -> KeystrokeStore:
     b = StoreBuilder(min_keys=min_keys)
-    for sid, uid, press, release, ids, _, _ in _iter_parsed(path, device, max_participants):
+    for sid, uid, press, release, ids, *_ in _iter_parsed(path, device, max_participants):
         b.add_keystrokes(sid, uid, press, release, ids, device)
     return b.build()

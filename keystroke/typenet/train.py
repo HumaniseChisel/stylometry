@@ -1,6 +1,6 @@
 """Train a keystroke embedder.
 
-    python -m ksd.train --store data/cmu.npz --splits data/cmu_splits.json --out runs/cmu
+    python -m keystroke.typenet.train --store data/stores/cmu.npz --splits splits/cmu.json --out runs/cmu
 
 Batches are P users x K sessions. Validation runs the KVC-style protocol on
 the val users (enroll k sessions, verify the rest) and the checkpoint with
@@ -17,12 +17,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from .. import splits as S
+from ..datasets.store import KeystrokeStore, pad_batch, store_features
 from . import losses as L
-from .features import keystroke_features, pad_sessions
-from .metrics import summary
+from .embedder import embed_indices
 from .model import ModelConfig, TypeNet
-from .splits import load_splits, split_store
-from .store import KeystrokeStore
+from .valmetrics import summary
 
 
 class Batcher:
@@ -58,26 +58,13 @@ class Batcher:
             # sometimes also train on short prefixes so short sessions embed well
             short = self.rng.random(len(idx)) < 0.15
             starts[short] = 0
-        X, Kc, lens = pad_sessions(self.feats, self.store.code, self.store.offsets, idx, self.max_len, starts)
+        X, Kc, lens = pad_batch(self.feats, self.store.code, self.store.offsets, idx, self.max_len, starts)
         if self.crop:
             short = self.rng.random(len(idx)) < 0.15
             if short.any():
                 lens[short] = np.minimum(lens[short], self.rng.integers(10, self.max_len + 1, short.sum()))
         return (torch.from_numpy(X), torch.from_numpy(Kc), torch.from_numpy(lens),
                 torch.from_numpy(np.array(y)))
-
-
-@torch.no_grad()
-def embed_indices(model: TypeNet, store: KeystrokeStore, feats: np.ndarray, idx: np.ndarray,
-                  max_len: int, batch: int = 1024) -> np.ndarray:
-    model.eval()
-    dev = next(model.parameters()).device
-    out = []
-    for a in range(0, len(idx), batch):
-        X, K, lens = pad_sessions(feats, store.code, store.offsets, idx[a:a + batch], max_len)
-        out.append(model(torch.from_numpy(X).to(dev), torch.from_numpy(K).to(dev),
-                         torch.from_numpy(lens).to(dev)).float().cpu().numpy())
-    return np.concatenate(out) if out else np.zeros((0, model.cfg.emb_dim), np.float32)
 
 
 def evaluate(model, store, feats, idx, max_len, ks=(1, 5), max_users=None, seed=0, **kw) -> dict:
@@ -128,9 +115,8 @@ def main(argv=None):
 
     store = KeystrokeStore.concat([KeystrokeStore.load(p) for p in a.store]) if len(a.store) > 1 \
         else KeystrokeStore.load(a.store[0])
-    splits = load_splits(a.splits)
-    parts = split_store(store, splits)
-    feats = keystroke_features(store)
+    parts = S.indices(store.user_ids, S.load(a.splits))
+    feats = store_features(store)
     print({k: (len(v), len(np.unique(store.user_ids[v]))) for k, v in parts.items()}, flush=True)
 
     cfg = ModelConfig(hidden=a.hidden, layers=a.layers, emb_dim=a.emb_dim, dropout=a.dropout,

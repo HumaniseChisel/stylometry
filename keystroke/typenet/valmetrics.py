@@ -1,45 +1,18 @@
-"""Minimal verification metrics. The eval package on staging is the reference;
-these exist so training can report validation EER without depending on it."""
+"""Fast validation during training. The KVC-style protocol here is a light
+version of `keystroke.eval.protocol`; the EER itself is the harness's own
+`keystroke.eval.metrics.eer`. Final numbers come from `keystroke.typenet.evaluate`,
+which runs the full harness."""
 from __future__ import annotations
 
 import numpy as np
 
+from ..eval.metrics import eer, fnmr_at_fmr
 
-def roc_points(genuine: np.ndarray, impostor: np.ndarray):
-    """FAR and FRR at every threshold (higher score = more likely same user)."""
-    g = np.asarray(genuine, dtype=np.float64)
-    i = np.asarray(impostor, dtype=np.float64)
-    s = np.concatenate([g, i])
-    y = np.concatenate([np.ones_like(g), np.zeros_like(i)])
-    order = np.argsort(-s, kind="mergesort")
-    s, y = s[order], y[order]
-    tp = np.cumsum(y)
-    fp = np.cumsum(1 - y)
-    # keep the last point of each tied score
-    keep = np.r_[s[1:] != s[:-1], True]
-    tp, fp, thr = tp[keep], fp[keep], s[keep]
-    far = np.r_[0.0, fp / max(len(i), 1)]
-    frr = np.r_[1.0, 1.0 - tp / max(len(g), 1)]
-    return far, frr, np.r_[np.inf, thr]
-
-
-def eer(genuine, impostor) -> float:
-    far, frr, _ = roc_points(genuine, impostor)
-    k = np.argmin(np.abs(far - frr))
-    # linear interpolation between the crossing points
-    d = far - frr
-    idx = np.flatnonzero(np.diff(np.sign(d)) != 0)
-    if len(idx):
-        j = idx[0]
-        t = d[j] / (d[j] - d[j + 1]) if d[j] != d[j + 1] else 0.0
-        return float(far[j] + t * (far[j + 1] - far[j]))
-    return float((far[k] + frr[k]) / 2)
+__all__ = ["eer", "frr_at_far", "verification_scores", "summary", "identification_rank1"]
 
 
 def frr_at_far(genuine, impostor, target: float = 0.01) -> float:
-    far, frr, _ = roc_points(genuine, impostor)
-    ok = far <= target
-    return float(frr[ok].min()) if ok.any() else 1.0
+    return float(fnmr_at_fmr(genuine, impostor, target))
 
 
 def verification_scores(emb: np.ndarray, users: np.ndarray, k: int = 5,

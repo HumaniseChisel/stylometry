@@ -1,10 +1,10 @@
 """Build packed stores (+ JSONL samples and splits) from raw datasets.
 
-    python -m ksd.prepare local --src ../backend/model/src/model/data --out data/local.npz
-    python -m ksd.prepare cmu   --src raw/DSL-StrongPasswordData.csv --out data/cmu.npz
-    python -m ksd.prepare bksd  --src raw/bksd --out data/bksd.npz
-    python -m ksd.prepare aalto --src raw/Keystrokes.zip --out data/aalto_desktop.npz [--device mobile]
-    python -m ksd.prepare kvc   --src raw/KVC_data/desktop --out data/kvc_desktop_dev.npz --scenario desktop
+    python -m keystroke.datasets.prepare local --src backend/model/src/model/data --out data/stores/local.npz
+    python -m keystroke.datasets.prepare cmu   --src data/raw/cmu/DSL-StrongPasswordData.csv --out data/stores/cmu.npz --splits splits/cmu.json
+    python -m keystroke.datasets.prepare bksd  --src data/raw/bksd --out data/stores/bksd.npz
+    python -m keystroke.datasets.prepare aalto --src data/raw/aalto/Keystrokes.zip --out data/stores/aalto_desktop.npz [--device mobile]
+    python -m keystroke.datasets.prepare kvc   --src data/raw/kvc/desktop --out data/stores/kvc_desktop_dev.npz --scenario desktop
 
 Add --splits PATH to write a user-disjoint splits file, and --jsonl PATH to
 also dump the sessions in the shared JSON schema.
@@ -17,9 +17,9 @@ from itertools import islice
 
 import numpy as np
 
+from .. import splits as S
+from ..schema import write_jsonl
 from .loaders import LOADERS
-from .schema import write_jsonl
-from .splits import make_splits, save_splits
 
 
 def main(argv=None):
@@ -55,8 +55,8 @@ def main(argv=None):
                       "keys_per_session_median": float(np.median(lens)) if len(lens) else 0,
                       "sessions_per_user_median": float(np.median(counts)) if len(counts) else 0}))
     if a.splits:
-        sp = make_splits(users, a.val_frac, a.test_frac, a.seed, a.n_val, a.n_test, source=a.dataset)
-        save_splits(sp, a.splits)
+        sp = S.make(users, a.val_frac, a.test_frac, a.seed, a.n_val, a.n_test, dataset=a.dataset)
+        S.save(sp, a.splits)
         print({k: len(sp[k]) for k in ("train", "val", "test")})
     if a.jsonl:
         it = mod.iter_sessions(a.src, **kw)
