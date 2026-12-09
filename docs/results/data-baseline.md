@@ -50,3 +50,67 @@ is for.
 * `pytest tests`: the new dataset tests pass. Two staging tests fail in this
   sandbox for environment reasons (matplotlib not installed; jsonschema
   missing in the venv), with or without this branch.
+
+## Enrolment size and score normalisation (2026-12-09)
+
+Same five CMU fold checkpoints, scored with the eval harness on each held-out
+fold (`python -m keystroke.typenet.evaluate ... --ks 1 5 10 50 200 --norms none
+znorm snorm asnorm --max-probes 200`; cohort = 500 train users' sessions).
+One "session" here is one 11-key password rep. Mean over the 5 folds:
+
+| Enrolment reps | none: EER / mean-user EER | s-norm: EER / mean-user EER | rank-1 (none) |
+|---|---|---|---|
+| 1 | 0.366 / 0.341 | 0.353 / 0.323 | 0.216 |
+| 5 | 0.286 / 0.253 | 0.277 / 0.246 | 0.363 |
+| 10 | 0.257 / 0.229 | 0.252 / 0.227 | 0.423 |
+| 50 | 0.199 / 0.176 | 0.191 / 0.169 | 0.532 |
+| 200 | 0.153 / 0.139 | 0.147 / 0.132 | 0.663 |
+
+Averaging more enrolment samples is by far the biggest lever on such short
+inputs. S-norm helps a little at every size; z-norm is mixed. AS-norm is worse
+than no normalisation everywhere (0.203 at 200 reps): its cohort here is raw
+sessions, so the top-200 closest cohort scores mostly come from one or two
+cohort users. Building the cohort from per-user templates should fix that.
+These harness numbers are not comparable to the benchmark table above, which
+uses the classic CMU impostor protocol.
+
+## BKSD (85 users, EN + AR passwords and phrases)
+
+```bash
+python -m keystroke.datasets.prepare bksd --src data/raw/bksd --out data/stores/bksd.npz \
+       --splits splits/bksd.json --n-val 8 --n-test 17
+python -m keystroke.typenet.train --store data/stores/bksd.npz --splits splits/bksd.json \
+       --out runs/bksd --max-len 32 --steps 2000 --eval-every 500 --K 8 --threads 4
+python -m keystroke.typenet.evaluate --store data/stores/bksd.npz --splits splits/bksd.json \
+       --ckpt runs/bksd/best.pt --part test --ks 1 5 10 50 --norms none znorm snorm --max-probes 200
+```
+
+60 train users; test = 17 unseen users, 13,484 sessions. Key identity is
+unknown in BKSD, so the model sees timing only.
+
+| Enrolment sessions | none: EER / mean-user EER | s-norm: EER / mean-user EER | rank-1 (none) |
+|---|---|---|---|
+| 1 | 0.226 / 0.199 | 0.219 / 0.190 | 0.381 |
+| 5 | 0.153 / 0.146 | 0.155 / 0.141 | 0.484 |
+| 10 | 0.139 / 0.130 | 0.150 / 0.120 | 0.546 |
+| 50 | 0.117 / 0.117 | 0.121 / 0.104 | 0.643 |
+
+## Training speed, to size GPU runs
+
+```bash
+python tools/time_step.py --users 600 --steps 8 --warmup 2 --threads 4
+```
+
+Measured on this sandbox's CPU (4 threads), baseline model (738k
+parameters), batch 128 users x 4 sessions, 70 keys per session:
+4.96 s per step, 103 sessions/s, so **6.7 hours per epoch** of 2.5M
+sessions (about the size of Aalto desktop: 168k participants x 15
+sentences). Building a batch takes 2 ms, so data loading is not the limit.
+
+Estimate, not measured: one epoch is about 0.7 PFLOP of training compute
+(analytic count in the script). A T4 (8 TFLOPS fp32 peak) running cuDNN
+LSTMs at 15-35% of peak would take roughly 5-10 minutes per epoch, so 10
+epochs is on the order of 1-2 GPU-hours. A T4 is enough for this baseline;
+bigger models (transformers, larger hidden sizes, ensembles) scale from
+there. Running `tools/time_step.py --device cuda` on the GPU replaces this
+estimate with a measurement.
