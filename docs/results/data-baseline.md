@@ -109,7 +109,7 @@ sentences). Building a batch takes 2 ms, so data loading is not the limit.
 
 Estimate, not measured: one epoch is about 0.7 PFLOP of training compute
 (analytic count in the script). A T4 (8 TFLOPS fp32 peak) running cuDNN
-LSTMs at 15-35% of peak would take roughly 5-10 minutes per epoch, so 10
+LSTMs at 15-35% of peak would take roughly 4-10 minutes per epoch, so 10
 epochs is on the order of 1-2 GPU-hours. A T4 is enough for this baseline;
 bigger models (transformers, larger hidden sizes, ensembles) scale from
 there. Running `tools/time_step.py --device cuda` on the GPU replaces this
