@@ -8,7 +8,9 @@ dependencies = [
  "boto3>=1.42.3",
  "fastapi[standard]>=0.123.9",
  "model",
+ "capture",
 ]
 
 [tool.uv.sources]
 model = { workspace = true }
+capture = { workspace = true }

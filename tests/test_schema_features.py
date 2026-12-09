@@ -49,3 +49,10 @@ def test_legacy_site_data_valid():
     assert len(sessions) == 200
     assert {s.user_id for s in sessions} == {"Hussein", "michael"}
     assert not validate(sessions[0].to_dict())
+
+
+def test_validate_reports_bad_t_without_raising():
+    d = {"session_id": "s", "user_id": "u",
+         "events": [{"type": "down", "code": "KeyA", "t": "12"}, {"type": "up", "code": "KeyA", "t": 30}]}
+    assert validate(d)
+    assert validate({"session_id": "s", "user_id": "u", "events": "nope"})

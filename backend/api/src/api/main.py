@@ -10,11 +10,24 @@ from botocore.client import Config
 from dotenv import load_dotenv
 from importlib import resources
 
-from model import KeystrokeDataProcessor, load_model, predict_single
+from fastapi import Request
+from capture.legacy import session_to_legacy_logs
+
+try:
+    from api.sessions import read_session, router as sessions_router
+except ImportError:  # run as a script: python api/src/api/main.py
+    from sessions import read_session, router as sessions_router
+
+try:
+    from model import KeystrokeDataProcessor, load_model, predict_single
+except ImportError as e:  # torch not installed: capture still works, inference does not
+    print(f"Warning: model package unavailable ({e}); /inference endpoints disabled.")
+    KeystrokeDataProcessor = load_model = predict_single = None
 
 load_dotenv()
 
 app = FastAPI(debug=True)
+app.include_router(sessions_router)
 
 origins = ["*"]
 app.add_middleware(
@@ -26,17 +39,17 @@ app.add_middleware(
 )
 
 
-# Initialize S3 client
+# Initialize S3 client (used by the legacy /upload endpoint)
 s3_client = boto3.client(
     's3',
     config=Config(signature_version='s3v4')
-)
+) if os.getenv('S3_BUCKET_NAME') else None
 
 # Get bucket name from environment variable
 S3_BUCKET = os.getenv('S3_BUCKET_NAME')
 
 # Model configuration
-MODEL_FILE = resources.files("model.saved").joinpath("keystroke_model.pth")
+MODEL_FILE = None
 # MODEL_FILE = os.path.join(os.path.dirname(__file__), '..', 'model', 'keystroke_model.pth')
 
 # Global variables for model artifacts (loaded on startup)
@@ -48,12 +61,39 @@ device = None
 
 # Load model on startup
 try:
+    if load_model is None:
+        raise RuntimeError("model package not installed")
+    MODEL_FILE = resources.files("model.saved").joinpath("keystroke_model.pth")
     with MODEL_FILE.open("rb") as f:
         model, scaler, class_map, device = load_model(f)
         print(f"Model loaded successfully. Classes: {class_map}")
 except Exception as e:
     print(f"Warning: Failed to load model on startup: {e}")
     print("Inference endpoint will not be available until model is loaded.")
+
+
+def _predict_from_logs(keystroke_logs, filename=None):
+    if model is None or scaler is None or class_map is None:
+        raise HTTPException(status_code=503, detail="Model not loaded. Please check server logs.")
+    processor = KeystrokeDataProcessor()
+    features = processor._extract_features(keystroke_logs)[:41]
+    if len(features) == 0:
+        raise HTTPException(status_code=400, detail="No valid keystroke features extracted")
+    predicted_user, confidence = predict_single(model, features, scaler, device, class_map)
+    return {
+        "predicted_user": predicted_user,
+        "confidence": float(confidence),
+        "num_keystrokes": len(features),
+        "original_filename": filename,
+        "all_classes": class_map,
+    }
+
+
+@app.post("/inference/session")
+async def inference_session(request: Request):
+    """Score a raw session with the v1 demo model (converted to v1-style logs first)."""
+    session = await read_session(request)
+    return JSONResponse(_predict_from_logs(session_to_legacy_logs(session)))
 
 
 @app.post("/upload")

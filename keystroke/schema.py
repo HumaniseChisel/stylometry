@@ -73,9 +73,14 @@ def validate(d: dict[str, Any]) -> list[str]:
         for k in ("session_id", "user_id", "events"):
             if k not in d:
                 problems.append(f"missing {k}")
-    ts = [e.get("t") for e in d.get("events", []) if isinstance(e, dict)]
-    if any(b < a for a, b in zip(ts, ts[1:]) if a is not None and b is not None):
-        problems.append("events are not sorted by t")
+    events = d.get("events")
+    if isinstance(events, list):
+        ts = [e.get("t") if isinstance(e, dict) else None for e in events]
+        num = [t for t in ts if isinstance(t, (int, float)) and not isinstance(t, bool)]
+        if len(num) != len(ts):
+            problems.append("every event needs a numeric t")
+        if any(b < a for a, b in zip(num, num[1:])):
+            problems.append("events are not sorted by t")
     return problems
 
 

@@ -6,6 +6,12 @@ See our [report](report.pdf) and [Jupyter Notebook](backend/train.ipynb) for mor
 
 The website for data collection and inference is deployed live at https://stylometry.pages.dev.
 
+## Keystroke capture
+
+The site records raw keydown/keyup events (`event.code`, `event.key`, `event.timeStamp`)
+and posts one session per typing round to `POST /sessions`. Format, guarantees, how the
+v1 samples were converted, and how to run it locally: [docs/capture.md](docs/capture.md).
+
 ## Training Notebook Steps
 Start a venv in the backend directory
 ```
