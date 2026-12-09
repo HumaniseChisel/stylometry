@@ -10,7 +10,6 @@ import json
 import math
 import random
 import time
-from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -19,7 +18,7 @@ import torch
 from .data import UserSessions, load_cache, load_split, split_users
 from .losses import set2set_loss, supcon_loss
 from .metrics import kvc_protocol_scores, summarize
-from .models.t2b import T2BConfig, Type2BranchEncoder
+from .models import build
 
 
 class CurriculumSampler:
@@ -124,6 +123,8 @@ def main(argv=None):
     ap.add_argument("--temperature", type=float, default=0.1)
     ap.add_argument("--curriculum-delay", type=int, default=2)
     ap.add_argument("--max-neighbours", type=int, default=19)
+    ap.add_argument("--arch", choices=["t2b", "tfm"], default="t2b")
+    ap.add_argument("--layers", type=int, default=4)
     ap.add_argument("--width", type=int, default=128)
     ap.add_argument("--filters", type=int, default=64)
     ap.add_argument("--out-dim", type=int, default=128)
@@ -144,8 +145,13 @@ def main(argv=None):
     (out / "split.json").write_text(json.dumps(split))
     print(f"users train={len(tr)} val={len(va)} test={len(split['test'])}", flush=True)
 
-    cfg = T2BConfig(width=a.width, filters=a.filters, out_dim=a.out_dim, dropout=a.dropout)
-    model = Type2BranchEncoder(cfg)
+    if a.arch == "t2b":
+        cfg = dict(width=a.width, filters=a.filters, out_dim=a.out_dim, dropout=a.dropout)
+    else:
+        cfg = dict(d_model=a.width, layers=a.layers, ff=2 * a.width, out_dim=a.out_dim,
+                   dropout=a.dropout, max_len=max(256, a.L))
+    model = build(a.arch, **cfg)
+    print("params", sum(p.numel() for p in model.parameters()), flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.wd)
     total = a.epochs * a.steps
     sched = torch.optim.lr_scheduler.LambdaLR(
@@ -178,7 +184,7 @@ def main(argv=None):
         print(json.dumps(rec), flush=True)
         if res["eer_global"] < best:
             best, bad = res["eer_global"], 0
-            torch.save({"cfg": asdict(cfg), "state": model.state_dict(), "L": a.L, "args": vars(a)},
+            torch.save({"arch": a.arch, "cfg": cfg, "state": model.state_dict(), "L": a.L, "args": vars(a)},
                        out / "best.pt")
         else:
             bad += 1

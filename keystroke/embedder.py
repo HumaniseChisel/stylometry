@@ -8,19 +8,19 @@ import torch
 
 from .features import batch_featurize
 from .interfaces import l2_normalize
-from .models.t2b import T2BConfig, Type2BranchEncoder
+from .models import build
 from .schema import Session
 
 
 class TorchEmbedder:
     def __init__(self, ckpt_path: str, crops: int = 1):
         ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-        self.model = Type2BranchEncoder(T2BConfig(**ck["cfg"]))
+        self.model = build(ck.get("arch", "t2b"), **ck["cfg"])
         self.model.load_state_dict(ck["state"])
         self.model.eval()
         self.L = ck["L"]
         self.dim = self.model.dim
-        self.name = f"t2b:{ckpt_path}"
+        self.name = f"{ck.get('arch', 't2b')}:{ckpt_path}"
 
     @torch.no_grad()
     def embed(self, sessions: Sequence[Session]) -> np.ndarray:
