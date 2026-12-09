@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { KeystrokeRecorder } from './recorder';
 import { presses, validateSession } from './validate';
 import { eventTime } from './time';
@@ -194,7 +195,7 @@ describe('KeystrokeRecorder', () => {
 });
 
 describe('shared fixtures', () => {
-	const dir = join(__dirname, '../../../../schema/fixtures');
+	const dir = fileURLToPath(new URL('../../../../schema/fixtures', import.meta.url));
 	for (const kind of ['valid', 'invalid'] as const) {
 		for (const f of readdirSync(join(dir, kind))) {
 			it(`${kind}/${f}`, () => {
