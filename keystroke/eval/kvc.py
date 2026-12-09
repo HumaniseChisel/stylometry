@@ -27,7 +27,7 @@ nearest-point EER/FNMR rules and its ``scores > threshold`` accuracy rule.
   accuracy at the subject's EER threshold, Rank-1.
 * Fairness (optional, needs demographics): STD, SER, FDR, IR, GARBE, SIR.
 
-Two KVC conventions differ from the ISO-style ones in :mod:`kseval.metrics`:
+Two KVC conventions differ from the ISO-style ones in :mod:`keystroke.eval.metrics`:
 its EER is the mean of FMR and FNMR at the ROC point *nearest* the crossing
 (no interpolation), and its FNMR@X%FMR takes the ROC point whose FMR is
 *nearest* X (it can sit slightly above X). With KVC-sized score sets the
@@ -47,6 +47,8 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 from sklearn.metrics import accuracy_score, auc as _sk_auc, roc_curve
+
+from ..schema import Session
 
 __all__ = [
     "LEADERBOARD",
@@ -291,6 +293,9 @@ def build_comparisons(
     (same gender and age group) and half "dissimilar" (different gender *and*
     age group), as in KVC. Without metadata all are drawn at random.
     Returns (subjects, skipped_user_ids).
+
+    Impostor sessions come from all users in ``sessions_by_user`` (also those
+    skipped as subjects), excluding their first ``n_enroll`` sessions.
     """
     rng = np.random.default_rng(seed)
     users = [u for u in sessions_by_user]
@@ -301,12 +306,16 @@ def build_comparisons(
     groups = {u: _group_of(user_meta, u) for u in users}
 
     def draw(owner_choices: np.ndarray, count: int) -> Tuple[List[str], List[str]]:
+        """One session from each of ``count`` other users (with replacement only
+        when there are fewer users than ``count``). Impostor sessions are never
+        another user's enrolment sessions (spec 3), unless that user has no others."""
         sids, owners = [], []
         if len(owner_choices) == 0:
             return sids, owners
         for o in rng.choice(owner_choices, size=count, replace=len(owner_choices) < count):
             ss = sessions_by_user[o]
-            sids.append(ss[rng.integers(len(ss))])
+            pool = ss[n_enroll:] if len(ss) > n_enroll else ss
+            sids.append(pool[rng.integers(len(pool))])
             owners.append(str(o))
         return sids, owners
 
@@ -348,17 +357,28 @@ def score_comparisons(
     subjects: Sequence[KVCSubject],
     embeddings: Mapping[str, np.ndarray],
     to_unit_interval: bool = True,
+    template: str = "mean_score",
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Cosine-score every (enrolment, verification) pair and average over the
-    enrolment sessions. Returns (labels, scores, subject_index, impostor_owner_index)
-    with one row per verification session (30 per subject in the full protocol).
-    Cosine is mapped to [0, 1] with (c + 1) / 2 (KVC's score range; the mapping
-    is monotone so it changes no metric except the fairness ratios/SIR)."""
+    """Score every verification session against its subject's enrolment set.
+
+    ``template="mean_score"`` (KVC): mean of the cosines with each enrolment
+    session. ``template="mean_embedding"`` (spec 2): cosine with the normalised
+    mean enrolment embedding. Returns (labels, scores, subject_index,
+    impostor_owner) with one row per verification session (30 per subject in
+    the full protocol). Cosine is mapped to [0, 1] with (c + 1) / 2 (KVC's score
+    range; the mapping is monotone so it changes no metric except the fairness
+    ratios and SIR)."""
+    if template not in ("mean_score", "mean_embedding"):
+        raise ValueError("template must be 'mean_score' or 'mean_embedding'")
     labels, scores, subj, owner = [], [], [], []
     for n, s in enumerate(subjects):
         E = np.stack([embeddings[e] for e in s.enroll])
         V = np.stack([embeddings[v] for v in s.genuine + s.impostor])
-        sc = (V @ E.T).mean(axis=1)
+        if template == "mean_score":
+            sc = (V @ E.T).mean(axis=1)
+        else:
+            t = E.mean(axis=0)
+            sc = V @ (t / max(np.linalg.norm(t), 1e-12))
         if to_unit_interval:
             sc = (sc + 1) / 2
         scores.append(sc)
@@ -444,6 +464,7 @@ def evaluate_kvc(
     n_enroll: int = 5,
     n_genuine: int = 10,
     n_impostor: int = 20,
+    template: str = "mean_score",
 ) -> Dict:
     """Run the KVC protocol on our own embedded test sessions."""
     by_user: Dict[str, List[str]] = {}
@@ -455,7 +476,7 @@ def evaluate_kvc(
     )
     if not subjects:
         raise ValueError("no user has enough sessions for the KVC protocol")
-    labels, scores, subj, owner = score_comparisons(subjects, emb)
+    labels, scores, subj, owner = score_comparisons(subjects, emb, template=template)
     attrs = sir = None
     if user_meta:
         g = [_group_of(user_meta, subjects[i].subject) for i in subj]
@@ -472,6 +493,7 @@ def evaluate_kvc(
         "n_enroll": n_enroll,
         "n_genuine": n_genuine,
         "n_impostor": n_impostor,
+        "template": template,
         "genuine_scores": int(labels.sum()),
         "impostor_scores": int((labels == 0).sum()),
     }
@@ -519,7 +541,7 @@ def _keycode_to_code_key(kc: int) -> Tuple[str, str]:
     return code, key
 
 
-def kvc_array_to_session(arr, session_id: str, user_id: str, device: str) -> Dict:
+def kvc_array_to_session(arr, session_id: str, user_id: str, device: str) -> Session:
     """Convert one KVC session (array rows: press_ms, release_ms, keycode) to
     the project session spec."""
     a = np.asarray(arr, dtype=np.float64)
@@ -529,10 +551,11 @@ def kvc_array_to_session(arr, session_id: str, user_id: str, device: str) -> Dic
         events.append({"type": "down", "code": code, "key": key, "t": float(p)})
         events.append({"type": "up", "code": code, "key": key, "t": float(r)})
     events.sort(key=lambda e: (e["t"], e["type"] == "down"))
-    return {"session_id": str(session_id), "user_id": str(user_id), "device": device, "events": events}
+    return Session.from_dict({"session_id": str(session_id), "user_id": str(user_id), "device": device,
+                              "source": "kvc", "events": events})
 
 
-def kvc_dataset_to_sessions(dev_set: Mapping, device: str) -> List[Dict]:
+def kvc_dataset_to_sessions(dev_set: Mapping, device: str) -> List[Session]:
     """Convert a KVC dev set (``{user: {session: array}}``, loaded with
     ``np.load(path, allow_pickle=True).item()``) to a list of sessions."""
     out = []

@@ -24,7 +24,7 @@ ranked against all templates; ties are counted against the system
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -53,6 +53,7 @@ class EvalConfig:
     det_points: int = 1000
     chunk: int = 1024
     seed: int = 0
+    keep_scores: bool = False  # keep raw genuine/impostor arrays under "_scores" (not JSON-friendly)
 
     def validate(self):
         if self.template not in ("mean_embedding", "mean_score"):
@@ -98,11 +99,19 @@ def build_protocol(user_ids: Sequence[str], cfg: EvalConfig, rng: np.random.Gene
     return Protocol(users, enroll, probes, skipped)
 
 
-class _Scorer:
-    """Raw scores and cohort stats for one (protocol, k) pair."""
+ScoreFn = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
-    def __init__(self, E: np.ndarray, proto: Protocol, k: int, template: str, cohort: Optional[np.ndarray], top_k: int):
+
+class _Scorer:
+    """Raw scores and cohort stats for one (protocol, k) pair.
+
+    ``score_fn(templates [m, d], probes [n, d]) -> [m, n]`` replaces cosine when
+    the model provides its own ``score`` (spec 2)."""
+
+    def __init__(self, E: np.ndarray, proto: Protocol, k: int, template: str, cohort: Optional[np.ndarray],
+                 top_k: int, score_fn: Optional[ScoreFn] = None):
         self.E = E
+        self.score_fn = score_fn
         self.template = template
         self.k = k
         enr = np.stack([e[:k] for e in proto.enroll])  # (U, k)
@@ -114,14 +123,32 @@ class _Scorer:
         self.top_k = top_k
         self._tstats: Dict[bool, Tuple[np.ndarray, np.ndarray]] = {}
 
+    def sim(self, A: np.ndarray, B: np.ndarray) -> np.ndarray:
+        """[len(A), len(B)] scores, A = templates side, B = probes side."""
+        if self.score_fn is None:
+            return A @ B.T
+        out = np.asarray(self.score_fn(A, B), dtype=np.float64)
+        if out.shape != (len(A), len(B)):
+            raise ValueError(f"score() returned shape {out.shape}, expected {(len(A), len(B))}")
+        return out
+
     def raw(self, P: np.ndarray) -> np.ndarray:
         """(n_probes, n_users) raw scores."""
         if self.template == "mean_embedding":
-            return P @ self.T.T
+            return self.sim(self.T, P).T
         U, k, d = self.En.shape
-        return (P @ self.En.reshape(U * k, d).T).reshape(len(P), U, k).mean(axis=2)
+        return self.sim(self.En.reshape(U * k, d), P).T.reshape(len(P), U, k).mean(axis=2)
 
     def raw_pairs(self, P: np.ndarray, users: np.ndarray) -> np.ndarray:
+        if self.score_fn is not None:  # group by user: one call per template
+            out = np.empty(len(P))
+            for u in np.unique(users):
+                m = users == u
+                if self.template == "mean_embedding":
+                    out[m] = self.sim(self.T[u : u + 1], P[m])[0]
+                else:
+                    out[m] = self.sim(self.En[u], P[m]).mean(axis=0)
+            return out
         if self.template == "mean_embedding":
             return np.einsum("nd,nd->n", P, self.T[users])
         return np.einsum("nd,nkd->n", P, self.En[users]) / self.k
@@ -130,16 +157,16 @@ class _Scorer:
         if adaptive not in self._tstats:
             C = self.cohort
             if self.template == "mean_embedding":
-                tc = self.T @ C.T
+                tc = self.sim(self.T, C)
             else:
                 U, k, d = self.En.shape
-                tc = (self.En.reshape(U * k, d) @ C.T).reshape(U, k, -1).mean(axis=1)
+                tc = self.sim(self.En.reshape(U * k, d), C).reshape(U, k, -1).mean(axis=1)
             st = cohort_stats(tc, self.top_k if adaptive else None)
             self._tstats[adaptive] = (st.mean, st.std)
         return self._tstats[adaptive]
 
     def probe_stats(self, P: np.ndarray, adaptive: bool):
-        st = cohort_stats(P @ self.cohort.T, self.top_k if adaptive else None)
+        st = cohort_stats(self.sim(self.cohort, P).T, self.top_k if adaptive else None)
         return st.mean, st.std
 
 
@@ -193,6 +220,8 @@ def _evaluate_once(E, proto: Protocol, k: int, method: str, scorer: _Scorer, cfg
     ver = M.verification_summary(gen, imp, cfg.fmr_targets)
     ver["impostors_subsampled"] = per_row is not None
     out: Dict = {"verification": ver}
+    if cfg.keep_scores:
+        out["_scores"] = {"genuine": gen, "impostor": imp}
     if cfg.det_points:
         out["det"] = M.det_points(gen, imp, cfg.det_points)
     if cfg.n_boot:
@@ -258,8 +287,12 @@ def evaluate_embeddings(
     user_ids: Sequence[str],
     cfg: Optional[EvalConfig] = None,
     cohort: Optional[np.ndarray] = None,
+    score_fn: Optional[ScoreFn] = None,
 ) -> Dict:
     """Run the open-set protocol on precomputed L2-normalised embeddings.
+
+    ``score_fn(templates, probes) -> [m, n]`` overrides cosine (spec 2's
+    optional ``Embedder.score``).
 
     Returns ``{"config": ..., "results": {"k=1": {"none": {...}, "snorm": {...}}, ...},
     "skipped_users": [...]}``. Rates are fractions in [0, 1].
@@ -282,7 +315,7 @@ def evaluate_embeddings(
         proto = build_protocol(user_ids, cfg, rng)
         skipped = proto.skipped_users
         for k in cfg.ks:
-            scorer = _Scorer(E, proto, k, cfg.template, C, cfg.asnorm_top_k)
+            scorer = _Scorer(E, proto, k, cfg.template, C, cfg.asnorm_top_k, score_fn)
             for method in cfg.norms:
                 sub_rng = np.random.default_rng([cfg.seed, r, k, METHODS.index(method)])
                 runs.setdefault((k, method), []).append(_evaluate_once(E, proto, k, method, scorer, cfg, sub_rng))

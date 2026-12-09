@@ -1,6 +1,6 @@
-"""Session I/O, validation and splits.
+"""Session I/O, validation and splits for the evaluation harness.
 
-Session JSON (project spec 1)::
+Sessions are :class:`keystroke.schema.Session` objects (spec 1). On disk::
 
     {"session_id": str, "user_id": str, "device": str (optional),
      "events": [{"type": "down"|"up", "code": KeyboardEvent.code,
@@ -26,18 +26,23 @@ from typing import Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
 
 import numpy as np
 
-Session = Dict
+from ..schema import Session, from_legacy_site
 
 __all__ = [
     "Session",
+    "as_session",
     "validate_session",
     "load_sessions",
     "group_by_user",
     "load_splits",
     "save_splits",
     "make_splits",
-    "from_legacy_v1",
 ]
+
+
+def as_session(x) -> Session:
+    """Accept a :class:`Session` or a spec-1 dict."""
+    return x if isinstance(x, Session) else Session.from_dict(x)
 
 
 def validate_session(s: Mapping, strict: bool = True) -> List[str]:
@@ -62,15 +67,15 @@ def validate_session(s: Mapping, strict: bool = True) -> List[str]:
         if strict and t < last_t:
             problems.append(f"event {n}: events are not time-ordered")
         last_t = max(last_t, t)
-        if strict and "code" not in e and "key" not in e:
-            problems.append(f"event {n}: needs 'code' or 'key'")
+        if "code" not in e:
+            problems.append(f"event {n}: missing 'code'")
         if len(problems) > 20:
             problems.append("...")
             break
     return problems
 
 
-def _iter_json_records(path: Path) -> Iterator[Session]:
+def _iter_json_records(path: Path) -> Iterator[Dict]:
     if path.suffix == ".jsonl":
         with open(path) as f:
             for line in f:
@@ -84,6 +89,8 @@ def _iter_json_records(path: Path) -> Iterator[Session]:
         yield from obj
     elif isinstance(obj, dict) and "sessions" in obj and isinstance(obj["sessions"], list):
         yield from obj["sessions"]
+    elif isinstance(obj, dict) and "keystrokeLogs" in obj:  # site v1 log
+        yield from_legacy_site(obj, session_id=path.stem).to_dict()
     else:
         yield obj
 
@@ -94,7 +101,8 @@ def load_sessions(
     users: Optional[Iterable[str]] = None,
 ) -> List[Session]:
     """Load sessions from JSON / JSONL files or directories (searched recursively;
-    files named ``splits*`` or ``user_meta*`` are skipped)."""
+    files named ``splits*`` or ``user_meta*`` are skipped). Site v1 logs are
+    converted with :func:`keystroke.schema.from_legacy_site`."""
     if isinstance(paths, (str, os.PathLike)):
         paths = [paths]
     files: List[Path] = []
@@ -121,7 +129,7 @@ def load_sessions(
             if sid in seen:
                 raise ValueError(f"duplicate session_id {sid!r} ({f})")
             seen.add(sid)
-            out.append(s)
+            out.append(Session.from_dict(s))
     return out
 
 
@@ -129,7 +137,7 @@ def group_by_user(sessions: Sequence[Session]) -> "OrderedDict[str, List[Session
     """Group sessions by user, preserving the input order within each user."""
     g: "OrderedDict[str, List[Session]]" = OrderedDict()
     for s in sessions:
-        g.setdefault(str(s["user_id"]), []).append(s)
+        g.setdefault(str(s.user_id), []).append(s)
     return g
 
 
@@ -175,22 +183,4 @@ def make_splits(
         "test": sorted(perm[:n_test]),
         "val": sorted(perm[n_test : n_test + n_val]),
         "train": sorted(perm[n_test + n_val :]),
-    }
-
-
-def from_legacy_v1(obj: Mapping, session_id: str, user_id: Optional[str] = None) -> Session:
-    """Convert a v1 capture file (``{"name", "keystrokeLogs": [{key, keyDownTime,
-    holdTime, flightTime}]}``) to the session spec. v1 had no ``code``; we keep
-    ``key`` and leave ``code`` empty."""
-    events = []
-    for k in obj["keystrokeLogs"]:
-        t0 = float(k["keyDownTime"])
-        events.append({"type": "down", "code": "", "key": k["key"], "t": t0})
-        events.append({"type": "up", "code": "", "key": k["key"], "t": t0 + float(k["holdTime"])})
-    events.sort(key=lambda e: (e["t"], e["type"] == "down"))
-    return {
-        "session_id": session_id,
-        "user_id": user_id if user_id is not None else str(obj.get("name")),
-        "device": "desktop",
-        "events": events,
     }

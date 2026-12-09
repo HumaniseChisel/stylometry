@@ -18,6 +18,8 @@ from typing import Dict, List, Tuple
 
 import numpy as np
 
+from ..schema import Session
+
 __all__ = ["synthetic_sessions", "synthetic_embeddings", "synthetic_user_meta"]
 
 _WORDS = (
@@ -43,7 +45,7 @@ def synthetic_sessions(
     seed: int = 0,
     device: str = "desktop",
     user_prefix: str = "u",
-) -> List[Dict]:
+) -> List[Session]:
     rng = np.random.default_rng(seed)
     nl = len(_LETTERS)
     out: List[Dict] = []
@@ -72,7 +74,10 @@ def synthetic_sessions(
                 events.append({"type": "up", "code": _code(ch), "key": ch, "t": round(t + hold, 3)})
                 prev = i
             events.sort(key=lambda e: (e["t"], e["type"] == "down"))
-            out.append({"session_id": f"{uid}-s{s:03d}", "user_id": uid, "device": device, "events": events})
+            out.append(Session.from_dict({
+                "session_id": f"{uid}-s{s:03d}", "user_id": uid, "device": device,
+                "source": "synthetic", "events": events,
+            }))
     return out
 
 

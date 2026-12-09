@@ -1,8 +1,9 @@
-"""kseval: open-set evaluation for keystroke-dynamics embedding models.
+"""Evaluation harness (spec 3): open-set verification, 1:N identification,
+score normalisation and a KVC-onGoing compatible scorer.
 
 Quick start::
 
-    from kseval import EvalConfig, run_evaluation, load_sessions, load_splits
+    from keystroke.eval import EvalConfig, run_evaluation, load_sessions, load_splits
     res = run_evaluation(my_encoder, load_sessions("data/"), load_splits("splits.json"),
                          EvalConfig(ks=(1, 5), norms=("none", "snorm")), out_dir="results/")
 """

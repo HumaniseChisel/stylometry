@@ -3,7 +3,7 @@ import pytest
 from scipy.stats import norm
 from sklearn.metrics import roc_auc_score
 
-from kseval import metrics as M
+from keystroke.eval import metrics as M
 
 GEN = [0.9, 0.8, 0.4]
 IMP = [0.7, 0.3, 0.2, 0.1]

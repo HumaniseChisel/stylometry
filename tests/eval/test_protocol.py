@@ -1,9 +1,9 @@
 import numpy as np
 import pytest
 
-from kseval.normalization import cohort_stats, normalize
-from kseval.protocol import EvalConfig, evaluate_embeddings
-from kseval.synthetic import synthetic_embeddings
+from keystroke.eval.normalization import cohort_stats, normalize
+from keystroke.eval.protocol import EvalConfig, evaluate_embeddings
+from keystroke.eval.synthetic import synthetic_embeddings
 
 
 def run(E, users, cohort=None, **kw):

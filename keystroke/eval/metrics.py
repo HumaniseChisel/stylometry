@@ -1,6 +1,6 @@
 """Score-level biometric metrics.
 
-Conventions (used everywhere in kseval):
+Conventions (used everywhere in keystroke.eval):
 
 * Scores are *similarities*: a higher score means "more likely the same person".
 * A comparison is accepted at threshold ``t`` when ``score >= t``.
@@ -14,7 +14,7 @@ The EER uses linear interpolation between the two operating points where the
 FMR and FNMR curves cross (the usual "crossing of the DET curve with the
 diagonal"). ``FNMR@FMR=x`` is the conservative ISO/IEC 19795-1 definition: the
 lowest FNMR among thresholds whose FMR is *at most* x. For the exact numbers the
-KVC-onGoing leaderboard uses, see :mod:`kseval.kvc`.
+KVC-onGoing leaderboard uses, see :mod:`keystroke.eval.kvc`.
 """
 
 from __future__ import annotations

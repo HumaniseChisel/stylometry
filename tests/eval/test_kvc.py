@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from kseval import kvc
-from kseval.synthetic import synthetic_embeddings, synthetic_user_meta
+from keystroke.eval import kvc
+from keystroke.eval.synthetic import synthetic_embeddings, synthetic_user_meta
 
 
 def test_compute_eer_and_fnmr_hand_example():
@@ -15,10 +15,10 @@ def test_compute_eer_and_fnmr_hand_example():
     # strict ">" as in KVC: the impostor at exactly 0.7 is rejected
     assert kvc.compute_acc(labels, scores, t) == pytest.approx(6 / 7)
     # KVC takes the *first* ROC point nearest the target FMR, which for 0 is
-    # the accept-nothing point (FNMR 1); the ISO rule in kseval.metrics gives 1/3
+    # the accept-nothing point (FNMR 1); the ISO rule in keystroke.eval.metrics gives 1/3
     f, _ = kvc.compute_fnmr(labels, scores, 0.0)
     assert f == 1.0
-    from kseval.metrics import fnmr_at_fmr
+    from keystroke.eval.metrics import fnmr_at_fmr
     assert fnmr_at_fmr(scores[labels == 1], scores[labels == 0], 0.0) == pytest.approx(1 / 3)
     assert kvc.compute_auc(labels, scores) == pytest.approx(11 / 12)
 
@@ -98,8 +98,25 @@ def test_file_roundtrip(tmp_path):
 def test_kvc_array_conversion():
     arr = np.array([[1000.0, 1080.0, 72], [1150.0, 1210.0, 73], [1200.0, 1300.0, 16]])
     s = kvc.kvc_array_to_session(arr, "x", "u", "desktop")
-    assert [e["type"] for e in s["events"]] == ["down", "up", "down", "down", "up", "up"]
-    assert s["events"][0]["code"] == "KeyH" and s["events"][0]["key"] == "h"
-    assert s["events"][3]["code"] == "ShiftLeft"
+    assert [e.type for e in s.events] == ["down", "up", "down", "down", "up", "up"]
+    assert s.events[0].code == "KeyH" and s.events[0].key == "h"
+    assert s.events[3].code == "ShiftLeft"
     sess = kvc.kvc_dataset_to_sessions({"7": {"a": arr}}, "mobile")
-    assert sess[0]["session_id"] == "7/a" and sess[0]["device"] == "mobile"
+    assert sess[0].session_id == "7/a" and sess[0].device == "mobile" and sess[0].user_id == "7"
+
+
+def test_impostors_are_never_enrolment_sessions():
+    by_user = {f"u{u}": [f"u{u}-s{s}" for s in range(15)] for u in range(25)}
+    subjects, _ = kvc.build_comparisons(by_user, seed=3)
+    enrol = {sid for ss in by_user.values() for sid in ss[:5]}
+    for s in subjects:
+        assert not enrol & set(s.impostor)
+        assert len(set(s.impostor_owner)) == 20  # one session from each of 20 other users
+
+
+def test_templates_differ_but_both_work():
+    E, users, sids = synthetic_embeddings(40, 15, 32, noise=1.2, seed=5)
+    a = kvc.evaluate_kvc(sids, users, E, template="mean_score")
+    b = kvc.evaluate_kvc(sids, users, E, template="mean_embedding")
+    assert a["protocol"]["template"] == "mean_score" and b["protocol"]["template"] == "mean_embedding"
+    assert a["global"]["eer"] != b["global"]["eer"]

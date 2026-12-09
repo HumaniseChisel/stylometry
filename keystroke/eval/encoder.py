@@ -1,17 +1,23 @@
-"""Encoder interface and two reference encoders.
+"""Encoder plumbing and two reference encoders.
 
 Any object with ``embed(sessions) -> np.ndarray[n, d]`` (L2-normalised rows) can
-be evaluated (project spec 2). ``load_encoder("pkg.module:factory")`` imports a
-factory/class and calls it with optional keyword arguments.
+be evaluated: :class:`keystroke.interfaces.Embedder` (spec 2). Sessions passed
+to ``embed`` are :class:`keystroke.schema.Session` objects.
+``load_encoder("pkg.module:factory")`` imports a factory/class and calls it with
+optional keyword arguments.
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import warnings
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, runtime_checkable
 
 import numpy as np
+
+from ..schema import Session
+from .data import as_session
 
 __all__ = [
     "Encoder",
@@ -53,8 +59,9 @@ def embed_all(
 ) -> np.ndarray:
     """Embed sessions in batches and check the output contract."""
     chunks = []
+    sessions = [as_session(s) for s in sessions]
     for start in range(0, len(sessions), batch_size):
-        batch = list(sessions[start : start + batch_size])
+        batch = sessions[start : start + batch_size]
         e = np.asarray(encoder.embed(batch))
         if e.ndim != 2 or e.shape[0] != len(batch):
             raise ValueError(f"embed() returned shape {e.shape} for a batch of {len(batch)}")
@@ -74,6 +81,8 @@ def embed_all(
 class RandomEncoder:
     """Chance-level baseline: a random unit vector per session (deterministic per session_id)."""
 
+    name = "random"
+
     def __init__(self, dim: int = 64, seed: int = 0):
         self.dim = dim
         self.seed = seed
@@ -81,36 +90,33 @@ class RandomEncoder:
     def embed(self, sessions):
         out = np.empty((len(sessions), self.dim))
         for n, s in enumerate(sessions):
-            h = abs(hash((self.seed, str(s["session_id"])))) % (2**32)
-            v = np.random.default_rng(h).standard_normal(self.dim)
+            h = hashlib.sha256(f"{self.seed}/{s.session_id}".encode()).digest()
+            v = np.random.default_rng(int.from_bytes(h[:8], "little")).standard_normal(self.dim)
             out[n] = v / np.linalg.norm(v)
         return out
 
 
-def keystroke_table(session: Mapping) -> List[Dict]:
+def keystroke_table(session: Session) -> List[Dict]:
     """Pair down/up events into keystrokes ``{key, code, down, up}`` sorted by press time.
 
-    Handles rollover (overlapping keys). A key released without a recorded press
-    is dropped; a press with no release gets ``up=None``.
+    Follows spec 1: rollover (overlapping keys) is kept, auto-repeat downs are
+    dropped, an ``up`` without an earlier ``down`` of the same code is dropped,
+    a ``down`` without an ``up`` gets ``up=None``.
     """
-    pending: Dict[str, List[Dict]] = {}
+    pending: Dict[str, Dict] = {}
     strokes: List[Dict] = []
-    for e in session["events"]:
-        ident = e.get("code") or e.get("key") or ""
-        if e["type"] == "down":
-            if ident in pending and pending[ident] and pending[ident][-1]["up"] is None:
-                # auto-repeat: keep the first press only
-                continue
-            k = {"key": e.get("key", ""), "code": e.get("code", ""), "down": float(e["t"]), "up": None}
-            pending.setdefault(ident, []).append(k)
+    for e in as_session(session).events:
+        ident = e.code or (e.key or "")
+        if e.type == "down":
+            if e.repeat or (ident in pending and pending[ident]["up"] is None):
+                continue  # auto-repeat
+            k = {"key": e.key or "", "code": e.code, "down": float(e.t), "up": None}
+            pending[ident] = k
             strokes.append(k)
         else:
-            q = pending.get(ident)
-            if q:
-                for k in q:
-                    if k["up"] is None:
-                        k["up"] = float(e["t"])
-                        break
+            k = pending.get(ident)
+            if k is not None and k["up"] is None:
+                k["up"] = float(e.t)
     strokes.sort(key=lambda k: k["down"])
     return strokes
 
@@ -133,6 +139,8 @@ class HandcraftedEncoder:
 
     _Q = (0.1, 0.25, 0.5, 0.75, 0.9)
 
+    name = "handcrafted"
+
     def __init__(self, digraphs: Sequence[str] = _DIGRAPHS):
         self.digraphs = list(digraphs)
         self.mu: Optional[np.ndarray] = None
@@ -144,7 +152,7 @@ class HandcraftedEncoder:
             return [np.nan] * 7
         return list(np.quantile(x, HandcraftedEncoder._Q)) + [x.mean(), x.std()]
 
-    def _raw(self, s: Mapping) -> np.ndarray:
+    def _raw(self, s: Session) -> np.ndarray:
         ks = keystroke_table(s)
         down = np.array([k["down"] for k in ks])
         up = np.array([k["up"] if k["up"] is not None else np.nan for k in ks])
@@ -156,7 +164,8 @@ class HandcraftedEncoder:
         ud = sg(np.clip(ud[np.isfinite(ud)], -2000, 5000))
         uu = lg(np.diff(up))
         feats = self._stats(hold) + self._stats(dd) + self._stats(ud) + self._stats(uu)
-        keys = [str(k["key"]).lower() for k in ks]
+        # digraphs by key code (spec 1: a model must not need ``key``)
+        keys = [str(k["code"]).replace("Key", "").replace("Space", " ").lower() for k in ks]
         dg: Dict[str, List[float]] = {}
         for a in range(len(ks) - 1):
             dg.setdefault(keys[a] + keys[a + 1], []).append(down[a + 1] - down[a])
@@ -166,8 +175,12 @@ class HandcraftedEncoder:
             feats.append(np.log1p(np.median(v)) if v.size else np.nan)
         return np.asarray(feats, dtype=np.float64)
 
+    @property
+    def dim(self) -> int:
+        return 28 + len(self.digraphs)
+
     def features(self, sessions) -> np.ndarray:
-        return np.stack([self._raw(s) for s in sessions])
+        return np.stack([self._raw(as_session(s)) for s in sessions])
 
     def fit(self, sessions) -> "HandcraftedEncoder":
         X = self.features(sessions)

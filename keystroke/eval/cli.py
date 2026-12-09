@@ -1,4 +1,4 @@
-"""Command line: ``python -m kseval <command>``.
+"""Command line: ``python -m keystroke.eval <command>``.
 
     run        evaluate an encoder on sessions + a splits file
     synth      write a synthetic dataset and splits file (smoke tests)
@@ -36,7 +36,7 @@ def _cmd_run(a):
     sessions = load_sessions(a.data)
     splits = load_splits(a.splits)
     if a.encoder == "handcrafted":
-        enc = HandcraftedEncoder().fit([s for s in sessions if str(s["user_id"]) in set(splits["train"])])
+        enc = HandcraftedEncoder().fit([s for s in sessions if s.user_id in set(splits["train"])])
     elif a.encoder == "random":
         from .encoder import RandomEncoder
 
@@ -55,14 +55,14 @@ def _cmd_run(a):
         max_impostor_scores=a.max_impostors,
         seed=a.seed,
     )
-    devices = sorted({s.get("device") for s in sessions if s.get("device")}) if a.by_device else [None]
+    devices = sorted({s.device for s in sessions}) if a.by_device else [None]
     for dev in devices:
-        subset = sessions if dev is None else [s for s in sessions if s.get("device") == dev]
+        subset = sessions if dev is None else [s for s in sessions if s.device == dev]
         out = Path(a.out) / dev if dev else Path(a.out)
         res = run_evaluation(enc, subset, splits, cfg, str(out), a.cohort_split, a.cohort_max,
                              not a.no_kvc, meta, a.encoder, seed=a.seed)
         print(markdown_summary(res, f"Evaluation: {a.encoder}" + (f" ({dev})" if dev else "")))
-        print(f"\nwrote {out}/results.json, summary.md, det.png, cmc.png")
+        print(f"\nwrote {out}/results.json, summary.md, det.png, det.csv, cmc.png")
     return 0
 
 
@@ -75,9 +75,9 @@ def _cmd_synth(a):
     ss = synthetic_sessions(a.users, a.sessions, a.keys, a.separability, a.seed)
     with open(out / "sessions.jsonl", "w") as f:
         for s in ss:
-            f.write(json.dumps(s) + "\n")
-    save_splits(make_splits({s["user_id"] for s in ss}, seed=a.seed), out / "splits.json",
-                source="kseval synthetic", seed=a.seed)
+            f.write(json.dumps(s.to_dict()) + "\n")
+    save_splits(make_splits({s.user_id for s in ss}, seed=a.seed), out / "splits.json",
+                source="keystroke.eval synthetic", seed=a.seed)
     print(f"wrote {len(ss)} sessions to {out}/sessions.jsonl and {out}/splits.json")
     return 0
 
@@ -85,7 +85,7 @@ def _cmd_synth(a):
 def _cmd_splits(a):
     from .data import load_sessions, make_splits, save_splits
 
-    users = {s["user_id"] for s in load_sessions(a.data, validate=False)}
+    users = {s.user_id for s in load_sessions(a.data, validate=False)}
     sp = make_splits(users, a.val, a.test, a.seed)
     save_splits(sp, a.out, seed=a.seed, val_frac=a.val, test_frac=a.test)
     print({k: len(v) for k, v in sp.items()})
@@ -99,7 +99,7 @@ def _cmd_kvc_score(a):
 
     comps = kvc.read_comparisons(a.comparisons)
     sessions = load_sessions(a.data)
-    idx = {str(s["session_id"]): n for n, s in enumerate(sessions)}
+    idx = {s.session_id: n for n, s in enumerate(sessions)}
     enc = load_encoder(a.encoder, **_parse_kwargs(a.encoder_arg))
     E = embed_all(enc, sessions)
     i = np.array([idx[x] for x, _ in comps])
@@ -111,7 +111,7 @@ def _cmd_kvc_score(a):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="kseval")
+    p = argparse.ArgumentParser(prog="python -m keystroke.eval")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("run", help="evaluate an encoder")

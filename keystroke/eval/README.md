@@ -1,4 +1,4 @@
-# kseval: evaluation harness for keystroke-dynamics models
+# keystroke.eval: evaluation harness (spec 3)
 
 Open-set evaluation for any encoder that maps typing sessions to L2-normalised
 embeddings. Test users are never seen in training; we enrol them with *k*
@@ -19,26 +19,25 @@ All `k` settings use the same probe sessions, so they compare directly.
 ## Install and test
 
 ```bash
-cd eval
-pip install -e ".[test]"
-pytest
+pip install -e ".[dev]"      # from the repo root
+pytest tests/eval
 ```
 
 ## Plug in a model
 
-An encoder is any object with `embed(sessions) -> np.ndarray[n, d]` whose rows
-are L2-normalised. Sessions follow the project spec:
-
-```json
-{"session_id": "...", "user_id": "...", "device": "desktop",
- "events": [{"type": "down", "code": "KeyH", "key": "h", "t": 1021.4}, ...]}
-```
+An encoder is a `keystroke.interfaces.Embedder` (spec 2): `embed(sessions) ->
+np.ndarray[n, d]` with L2-normalised rows, where sessions are
+`keystroke.schema.Session` objects (spec 1). If it also has
+`score(templates [m, d], probes [n, d]) -> [m, n]`, the harness uses that
+instead of cosine. Site v1 logs (`keystrokeLogs`) are converted on load.
 
 Splits file: `{"train": [user ids], "val": [...], "test": [...]}`. Test users
-must be disjoint from train and val (the loader refuses otherwise).
+must be disjoint from train and val (the loader refuses otherwise). When val
+users are present, thresholds are fixed on them (EER point and FMR targets) and
+the resulting test FMR/FNMR is reported, which is what a deployment would see.
 
 ```bash
-python -m kseval run \
+python -m keystroke.eval run \
   --data path/to/sessions/ --splits splits.json \
   --encoder mypkg.model:load_encoder --encoder-arg checkpoint=\"runs/best.pt\" \
   --k 1 5 --norm none snorm asnorm --out results/my_model
@@ -47,7 +46,7 @@ python -m kseval run \
 or from Python:
 
 ```python
-from kseval import EvalConfig, run_evaluation, load_sessions, load_splits
+from keystroke.eval import EvalConfig, run_evaluation, load_sessions, load_splits
 res = run_evaluation(encoder, load_sessions("data/"), load_splits("splits.json"),
                      EvalConfig(ks=(1, 5), norms=("none", "snorm")), out_dir="results/x")
 ```
@@ -57,19 +56,19 @@ statistics + frequent digraphs, fitted on the train split); `--encoder random`
 is a chance-level sanity check. `--by-device` evaluates each device separately.
 
 Output: `results.json` (every number plus DET and CMC points), `summary.md`,
-`det.png`, `cmc.png`.
+`det.png`, `det.csv`, `cmc.png`. Keystrokes per session are reported with every run.
 
-Already have embeddings? Use `kseval.protocol.evaluate_embeddings(E, user_ids, cfg, cohort)`.
+Already have embeddings? Use `keystroke.eval.protocol.evaluate_embeddings(E, user_ids, cfg, cohort)`.
 
 ## Metric conventions
 
 Scores are similarities, a comparison is accepted when `score >= threshold`.
-`kseval.metrics` uses the ISO/IEC 19795-1 conventions: EER linearly
+`keystroke.eval.metrics` uses the ISO/IEC 19795-1 conventions: EER linearly
 interpolated at the FMR/FNMR crossing, FNMR@FMR=x is the lowest FNMR with FMR at
 most x. A target is flagged unresolvable when there are fewer than 10 impostor
 scores per allowed false match.
 
-`kseval.kvc` instead mirrors the official KVC code
+`keystroke.eval.kvc` instead mirrors the official KVC code
 ([utils/metrics.py](https://github.com/gstrag/Keystroke-Verification-Challenge/blob/main/utils/metrics.py),
 linked from [BiDAlab/Keystroke_Verification_Challenge](https://github.com/BiDAlab/Keystroke_Verification_Challenge))
 operation for operation: sklearn `roc_curve` with defaults, EER at the nearest
@@ -93,8 +92,8 @@ fairness metrics, so ours are indicative only.
 
 These are on the KVC evaluation set (15,000 desktop / 5,000 mobile subjects).
 Numbers from our own data are not comparable to them; to get a leaderboard
-number, convert the KVC data with `kseval.kvc.kvc_dataset_to_sessions`, score its
-comparison file with `python -m kseval kvc-score` and submit the predictions to
+number, convert the KVC data with `keystroke.eval.kvc.kvc_dataset_to_sessions`, score its
+comparison file with `python -m keystroke.eval kvc-score` and submit the predictions to
 CodaLab. The KVC data needs the organisers' licence form first.
 
 ## Scale
