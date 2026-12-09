@@ -70,8 +70,21 @@ Averaging more enrolment samples is by far the biggest lever on such short
 inputs. S-norm helps a little at every size; z-norm is mixed. AS-norm is worse
 than no normalisation everywhere (0.203 at 200 reps): its cohort here is raw
 sessions, so the top-200 closest cohort scores mostly come from one or two
-cohort users. Building the cohort from per-user templates should fix that.
-These harness numbers are not comparable to the benchmark table above, which
+cohort users.
+
+Fixed by scoring against one template per cohort user (now the default,
+`--cohort-mode templates`) and a top-k that fits a 35-user cohort
+(`--asnorm-top-k 10`). Mean over 5 folds, global EER / mean-user EER:
+
+| Enrolment reps | none | s-norm | AS-norm, session cohort | AS-norm, template cohort |
+|---|---|---|---|---|
+| 5 | 0.286 / 0.253 | 0.277 / 0.245 | 0.332 / 0.305 | 0.276 / 0.239 |
+| 50 | 0.199 / 0.176 | 0.191 / 0.168 | 0.257 / 0.233 | 0.192 / 0.175 |
+| 200 | 0.153 / 0.139 | 0.147 / 0.132 | 0.203 / 0.189 | 0.150 / 0.138 |
+
+AS-norm now matches s-norm instead of hurting. With only 35 cohort users it
+has little room to beat it; on Aalto (thousands of cohort users) it is worth
+testing again. These harness numbers are not comparable to the benchmark table above, which
 uses the classic CMU impostor protocol.
 
 ## BKSD (85 users, EN + AR passwords and phrases)
