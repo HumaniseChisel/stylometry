@@ -49,3 +49,20 @@ def test_legacy_site_data_valid():
     assert len(sessions) == 200
     assert {s.user_id for s in sessions} == {"Hussein", "michael"}
     assert not validate(sessions[0].to_dict())
+
+
+def test_model_and_loss_shapes():
+    import torch
+
+    from keystroke.losses import set2set_loss, supcon_loss
+    from keystroke.models import T2BConfig, Type2BranchEncoder
+
+    m = Type2BranchEncoder(T2BConfig(width=16, filters=8, out_dim=8))
+    K, N, L = 4, 3, 20
+    x, c = torch.randn(K * N, L, 6), torch.randint(2, 50, (K * N, L))
+    mask = torch.ones(K * N, L, dtype=torch.bool)
+    mask[0, 5:] = False
+    z = m(x, c, mask)
+    assert z.shape == (K * N, 8)
+    set2set_loss(z, K, N).backward()
+    supcon_loss(m(x, c, mask), torch.arange(K).repeat_interleave(N)).backward()
