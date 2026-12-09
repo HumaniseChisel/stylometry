@@ -41,3 +41,20 @@ every number (TypeNet/KVC use 50–150).
 Official KVC numbers require submitting scores to the KVC CodaLab server (its data needs
 registration). Our local "KVC-like" numbers use the same protocol on held-out Aalto users and
 are labelled as local, never as leaderboard numbers.
+
+## Implementation notes (`keystroke.eval`)
+
+* `python -m keystroke.eval run --data DIR --splits splits.json --encoder pkg.mod:factory` writes
+  `results.json`, `summary.md`, `det.png`, `det.csv`, `cmc.png`. Details: `keystroke/eval/README.md`.
+* Two metric conventions are kept apart. `keystroke.eval.metrics` is ISO/IEC 19795-1 style (EER
+  interpolated at the crossing, FNMR@FMR = lowest FNMR with FMR ≤ target). `keystroke.eval.kvc`
+  mirrors the official KVC `utils/metrics.py` (nearest ROC point for EER and FNMR@FMR,
+  `score > threshold` accuracy, per-subject threshold at the subject's EER point). Use `kvc` when
+  putting a number next to the leaderboard.
+* With 10 genuine + 20 impostor scores per subject, KVC's mean per-subject accuracy cannot exceed
+  96.67 % (the per-subject threshold sits on a genuine score that `>` rejects). Compare per-subject
+  EER and Rank-1, not accuracy.
+* The KVC protocol is reported with both templates: `mean_score` (KVC's own fusion) and
+  `mean_embedding` (spec 2).
+* Thresholds fixed on `val` users are applied to `test` and the resulting FMR/FNMR is reported.
+* Score normalisation (z, t, s, adaptive s-norm) uses a cohort drawn from `train` users only.
