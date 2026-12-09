@@ -1,0 +1,1 @@
+{"session_id":"fx-syn","user_id":"bob","device":{"touch":false},"events":[{"type":"down","code":"KeyA","key":"a","t":10},{"type":"up","code":"KeyA","key":"a","t":90,"synthetic":true}],"marks":[{"type":"blur","t":90}]}
