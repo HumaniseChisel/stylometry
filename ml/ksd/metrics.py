@@ -90,3 +90,30 @@ def summary(emb: np.ndarray, users: np.ndarray, ks=(1, 5), **kw) -> dict:
                         "frr_at_far1": frr_at_far(g, i, 0.01), "n_genuine": int(len(g)),
                         "n_impostor": int(len(i)), "n_users": int(len(pu))}
     return out
+
+
+def identification_rank1(emb: np.ndarray, users: np.ndarray, k: int = 5) -> float | None:
+    """1:N closed-set identification among the given users: templates from the
+    first k sessions, each remaining session counts as correct when its own
+    user's template scores highest."""
+    users = np.asarray(users)
+    uniq, inv = np.unique(users, return_inverse=True)
+    T, probes, labels = [], [], []
+    for u in range(len(uniq)):
+        idx = np.flatnonzero(inv == u)
+        if len(idx) <= k:
+            continue
+        t = emb[idx[:k]].mean(0)
+        T.append(t / (np.linalg.norm(t) + 1e-12))
+        probes.append(idx[k:])
+        labels.append(np.full(len(idx) - k, len(T) - 1))
+    if len(T) < 2:
+        return None
+    T = np.stack(T)
+    P = np.concatenate(probes)
+    y = np.concatenate(labels)
+    correct = 0
+    for a in range(0, len(P), 4096):
+        s = emb[P[a:a + 4096]] @ T.T
+        correct += int((s.argmax(1) == y[a:a + 4096]).sum())
+    return correct / len(P)

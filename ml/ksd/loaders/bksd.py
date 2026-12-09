@@ -37,8 +37,9 @@ def _rows(root: str | Path):
                     continue
                 press = np.concatenate([[0.0], np.cumsum(dd)])
                 user = r["user"].strip()
-                # subjects are labelled e.g. S12a / S12e by language; the
-                # numeric part identifies the person
+                # subjects are labelled e.g. S12a / S12e by language (Arabic /
+                # English); we ASSUME the number identifies the person across
+                # languages (the dataset README does not say)
                 person = re.sub(r"[^0-9]", "", user) or user
                 yield (f"bksd:{task}/{user}/r{rep}", f"bksd:{person}", press, press + h, task)
 

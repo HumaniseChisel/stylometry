@@ -71,10 +71,12 @@ class Batcher:
 def embed_indices(model: TypeNet, store: KeystrokeStore, feats: np.ndarray, idx: np.ndarray,
                   max_len: int, batch: int = 1024) -> np.ndarray:
     model.eval()
+    dev = next(model.parameters()).device
     out = []
     for a in range(0, len(idx), batch):
         X, K, lens = pad_sessions(feats, store.code, store.offsets, idx[a:a + batch], max_len)
-        out.append(model(torch.from_numpy(X), torch.from_numpy(K), torch.from_numpy(lens)).numpy())
+        out.append(model(torch.from_numpy(X).to(dev), torch.from_numpy(K).to(dev),
+                         torch.from_numpy(lens).to(dev)).float().cpu().numpy())
     return np.concatenate(out) if out else np.zeros((0, model.cfg.emb_dim), np.float32)
 
 
@@ -114,7 +116,9 @@ def main(argv=None):
     ap.add_argument("--no-crop", action="store_true")
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args(argv)
+    dev = torch.device(a.device)
 
     torch.manual_seed(a.seed)
     if a.threads:
@@ -131,9 +135,9 @@ def main(argv=None):
 
     cfg = ModelConfig(hidden=a.hidden, layers=a.layers, emb_dim=a.emb_dim, dropout=a.dropout,
                       pool=a.pool, bidirectional=not a.unidirectional)
-    model = TypeNet(cfg)
+    model = TypeNet(cfg).to(dev)
     tb = Batcher(store, parts["train"], feats, a.max_len, a.P, a.K, crop=not a.no_crop, seed=a.seed)
-    am = L.AMSoftmax(cfg.emb_dim, tb.n_users) if "am" in a.loss else None
+    am = L.AMSoftmax(cfg.emb_dim, tb.n_users).to(dev) if "am" in a.loss else None
     params = list(model.parameters()) + (list(am.parameters()) if am else [])
     opt = torch.optim.AdamW(params, lr=a.lr, weight_decay=a.wd)
     warm = max(1, a.steps // 30)
@@ -155,7 +159,7 @@ def main(argv=None):
     best, t0, run = math.inf, time.time(), []
     for step in range(1, a.steps + 1):
         model.train()
-        X, K, lens, y = tb.sample()
+        X, K, lens, y = (t.to(dev) for t in tb.sample())
         z = model(X, K, lens)
         loss = loss_fn(z, y)
         opt.zero_grad()
@@ -174,7 +178,7 @@ def main(argv=None):
             print(json.dumps(rec), flush=True)
             log.write(json.dumps(rec) + "\n")
             log.flush()
-            ckpt = {"model": model.state_dict(), "config": cfg.to_dict(), "max_len": a.max_len, "step": step}
+            ckpt = {"model": {k: v.cpu() for k, v in model.state_dict().items()}, "config": cfg.to_dict(), "max_len": a.max_len, "step": step}
             torch.save(ckpt, out / "last.pt")
             if score < best:
                 best = score
