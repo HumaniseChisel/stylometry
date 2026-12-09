@@ -1,0 +1,13 @@
+{
+ "protocol": "CMU DSL-StrongPassword, 200 enroll / 200 genuine / 5 reps per impostor, strict = impostors and test subjects unseen by the encoder, mean per-subject EER",
+ "scaled_manhattan_original_protocol": 0.09619607843137254,
+ "strict": {
+  "embedding_cosine": 0.11354030501089325,
+  "scaled_manhattan": 0.09115468409586058,
+  "fused": 0.070119825708061
+ },
+ "folds": 5,
+ "steps": 2000,
+ "extra_train": [],
+ "train_args": "--K 8 --threads 4"
+}
