@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/humanisechisel/stylometry/docs/specs/event-schema.json",
+  "title": "Keystroke session",
+  "description": "One typing session as raw key events. Features are derived offline.",
+  "type": "object",
+  "required": ["session_id", "user_id", "events"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "session_id": { "type": "string", "minLength": 1 },
+    "user_id": { "type": "string", "minLength": 1 },
+    "source": {
+      "type": "string",
+      "description": "Where the session came from, e.g. 'site', 'aalto-desktop', 'aalto-mobile', 'cmu', 'kvc'."
+    },
+    "device": {
+      "type": "string",
+      "enum": ["desktop", "mobile", "unknown"],
+      "default": "unknown"
+    },
+    "prompt": {
+      "type": ["string", "null"],
+      "description": "Text the user was asked to type, if any (null for free text)."
+    },
+    "meta": { "type": "object", "description": "Free-form extra fields (keyboard layout, browser, etc.)." },
+    "events": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["type", "code", "t"],
+        "properties": {
+          "type": { "type": "string", "enum": ["down", "up"] },
+          "code": {
+            "type": "string",
+            "description": "KeyboardEvent.code (physical key, layout independent), e.g. 'KeyA', 'Space', 'ShiftLeft'. Use 'Unidentified' when unknown."
+          },
+          "key": {
+            "type": ["string", "null"],
+            "description": "KeyboardEvent.key (produced character or key name). Optional: may be dropped for privacy."
+          },
+          "t": {
+            "type": "number",
+            "description": "Timestamp in milliseconds from an arbitrary per-session origin (performance.now() on the site)."
+          },
+          "repeat": { "type": "boolean", "default": false }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

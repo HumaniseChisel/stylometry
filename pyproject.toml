@@ -1,0 +1,16 @@
+[project]
+name = "keystroke"
+version = "0.1.0"
+description = "Open-set keystroke dynamics embeddings: schema, features, models, evaluation"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26", "torch>=2.2", "scikit-learn>=1.4", "jsonschema>=4"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "matplotlib>=3.8", "pandas>=2"]
+
+[tool.setuptools.packages.find]
+include = ["keystroke*"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

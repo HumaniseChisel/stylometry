@@ -1,0 +1,1 @@
+{"schema_version":1,"session_id":"fx-syn","user_id":"bob","device":"unknown","prompt":null,"events":[{"type":"down","code":"KeyA","key":"a","t":10},{"type":"up","code":"KeyA","key":"a","t":90}],"meta":{"marks":[{"type":"blur","t":90}],"synthetic_up":[1]}}
