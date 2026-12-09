@@ -9,7 +9,8 @@ from capture.convert_v1 import convert_dir
 from capture.legacy import key_to_code, legacy_to_session, session_to_legacy_logs
 
 ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / "schema" / "fixtures"
+FIXTURES = ROOT / "tests" / "fixtures" / "sessions"
+SPEC = ROOT / "docs" / "specs" / "event-schema.json"
 V1_DATA = ROOT / "backend" / "model" / "src" / "model" / "data"
 
 
@@ -20,7 +21,36 @@ def test_valid_fixtures(path):
 
 @pytest.mark.parametrize("path", sorted((FIXTURES / "invalid").glob("*.json")), ids=lambda p: p.name)
 def test_invalid_fixtures(path):
-    assert validate_session(json.loads(path.read_text())) != []
+    d = json.loads(path.read_text())
+    assert validate_session(d) != []
+    assert validate_session(d, strict_pairing=False) != []
+
+
+@pytest.mark.parametrize("path", sorted((FIXTURES / "strict_only").glob("*.json")), ids=lambda p: p.name)
+def test_strict_only_fixtures(path):
+    d = json.loads(path.read_text())
+    assert validate_session(d) != []
+    assert validate_session(d, strict_pairing=False) == []
+
+
+def _spec_problems(d):
+    """Problems according to the spec's own JSON Schema plus its sort rule."""
+    jsonschema = pytest.importorskip("jsonschema")
+    v = jsonschema.Draft202012Validator(json.loads(SPEC.read_text()))
+    probs = [e.message for e in v.iter_errors(d)]
+    ts = [e.get("t") for e in d.get("events", []) if isinstance(e, dict)]
+    if all(isinstance(t, (int, float)) for t in ts) and any(b < a for a, b in zip(ts, ts[1:])):
+        probs.append("not sorted")
+    return probs
+
+
+@pytest.mark.skipif(not SPEC.exists(), reason="spec not present")
+@pytest.mark.parametrize("path", sorted(FIXTURES.glob("*/*.json")), ids=lambda p: p.parent.name + "/" + p.name)
+def test_fixtures_agree_with_spec_json_schema(path):
+    d = json.loads(path.read_text())
+    spec_ok = not _spec_problems(d)
+    ours_ok = not validate_session(d, strict_pairing=False)
+    assert spec_ok == ours_ok, _spec_problems(d)
 
 
 def test_rejects_bool_and_nan_times():
@@ -88,6 +118,8 @@ def test_legacy_truncated_flag():
 def test_session_to_legacy_logs_matches_v1_conventions():
     s = json.loads((FIXTURES / "valid" / "overlap.json").read_text())
     logs = session_to_legacy_logs(s)
+    syn = json.loads((FIXTURES / "valid" / "synthetic.json").read_text())
+    assert session_to_legacy_logs(syn) == []  # the only press has a made-up release
     assert [l["key"] for l in logs] == ["t", "h", "E"]  # Shift left out; key at press time
     assert logs[1]["flightTime"] == 0.0  # overlap clamped like v1
     assert session_to_legacy_logs(s, clamp_flight=False)[1]["flightTime"] == pytest.approx(-9.75)
@@ -103,6 +135,8 @@ def test_convert_committed_v1_data(tmp_path):
     for f in tmp_path.glob("*/*.json"):
         s = json.loads(f.read_text())
         assert validate_session(s) == []
+        if SPEC.exists():
+            assert _spec_problems(s) == []
         # Round trip: rebuilt v1 hold times equal the originals.
         orig = json.loads((V1_DATA / f.parent.name / f.name).read_text())["keystrokeLogs"]
         holds = sorted(round(l["holdTime"], 3) for l in orig if l["holdTime"] <= 1000)

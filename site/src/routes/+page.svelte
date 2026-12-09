@@ -50,7 +50,10 @@
 
 	const recentPresses = $derived.by(() => {
 		version;
-		const ps = presses(recorder.events);
+		const ps = presses(
+			recorder.events,
+			recorder.events.map((_, i) => i).filter((i) => recorder.isSynthetic(i))
+		);
 		return ps
 			.map((p, i) => ({
 				...p,
@@ -166,9 +169,9 @@
 			session_id: crypto.randomUUID(),
 			user_id: userName.trim(),
 			device,
-			task: { mode, prompt_id: prompt.id, prompt: prompt.text, text },
-			time_origin: performance.timeOrigin,
-			source: 'site'
+			prompt: copyMode ? prompt.text : null,
+			task: copyMode ? { mode, prompt_id: prompt.id, text } : { mode, prompt_id: prompt.id, question: prompt.text, text },
+			time_origin: performance.timeOrigin
 		});
 		const errs = validateSession(session);
 		if (errs.length > 0) {

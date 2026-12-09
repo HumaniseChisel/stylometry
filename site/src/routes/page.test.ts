@@ -4,6 +4,19 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import Page from './+page.svelte';
 import { presses, validateSession, type Session } from '$lib/capture';
 import { FIXED_PROMPT } from '$lib/capture/prompts';
+import Ajv2020 from 'ajv/dist/2020';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+// The shared spec's own JSON Schema: every session the page sends must pass it.
+const specSchema = JSON.parse(
+	readFileSync(resolve(process.cwd(), '../docs/specs/event-schema.json'), 'utf8')
+);
+const specValid = new Ajv2020({ strict: false }).compile(specSchema);
+function expectSpecValid(s: unknown) {
+	expect(validateSession(s)).toEqual([]);
+	expect(specValid(s), JSON.stringify(specValid.errors)).toBe(true);
+}
 
 function codeFor(ch: string) {
 	if (ch === ' ') return 'Space';
@@ -64,11 +77,12 @@ describe('typing page', () => {
 		await waitFor(() => expect(posted).toHaveLength(1));
 
 		const s = posted[0];
-		expect(validateSession(s)).toEqual([]);
+		expectSpecValid(s);
 		expect(s.user_id).toBe('tester');
-		expect(s.task).toMatchObject({ mode: 'fixed', prompt: text, text });
+		expect(s.prompt).toBe(text);
+		expect(s.meta.task).toMatchObject({ mode: 'fixed', text });
 		expect(s.events).toHaveLength(text.length * 2);
-		expect(s.events.some((e) => e.synthetic)).toBe(false);
+		expect(s.meta.synthetic_up).toEqual([]);
 		const ps = presses(s.events);
 		expect(ps.map((p) => p.key).join('')).toBe(text);
 		// Every press after the first overlaps the previous one.
@@ -97,7 +111,7 @@ describe('typing page', () => {
 		}
 		await waitFor(() => expect(posted).toHaveLength(1));
 		const s = posted[0];
-		expect(validateSession(s)).toEqual([]);
+		expectSpecValid(s);
 		expect(s.events.slice(0, 6).map((e) => `${e.type}:${e.code}`)).toEqual([
 			'down:KeyX',
 			'up:KeyX',
@@ -106,7 +120,7 @@ describe('typing page', () => {
 			'down:ShiftLeft',
 			'up:ShiftLeft'
 		]);
-		expect(s.marks!.filter((m) => m.type === 'repeat')).toHaveLength(1);
+		expect(s.meta.marks.filter((m) => m.type === 'repeat')).toHaveLength(1);
 	});
 
 	it('blocks paste and notes it', async () => {
@@ -134,9 +148,10 @@ describe('typing page', () => {
 		await up(area, 'Control', 'ControlLeft');
 		await waitFor(() => expect(posted).toHaveLength(1));
 		const s = posted[0];
-		expect(validateSession(s)).toEqual([]);
-		expect(s.task!.mode).toBe('free');
-		expect(s.task!.text).toBe(words);
+		expectSpecValid(s);
+		expect(s.prompt).toBeNull();
+		expect(s.meta.task!.mode).toBe('free');
+		expect(s.meta.task!.text).toBe(words);
 		expect(s.events.at(-1)).toMatchObject({ type: 'up', code: 'ControlLeft' });
 	});
 

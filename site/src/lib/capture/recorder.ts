@@ -1,4 +1,10 @@
 import type { KeyEvent, KeyLike, Mark, MarkType, Session, DeviceInfo, TaskInfo } from './types';
+
+/** Desktop unless the device reports touch and no fine pointer (phones, tablets). */
+export function deviceClass(d?: DeviceInfo): Session['device'] {
+	if (!d) return 'unknown';
+	return d.touch && d.coarse_pointer ? 'mobile' : 'desktop';
+}
 import { eventTime, round3 } from './time';
 
 /** Pairing key for a press. Some virtual keyboards report an empty code. */
@@ -18,12 +24,15 @@ export interface RecorderOptions {
  *  - ordered by t (never decreasing), in the order the browser delivered them;
  *  - overlapping presses are kept as they happened (down A, down B, up A, up B);
  *  - per code, downs and ups alternate, starting with a down and ending with an up.
- *    A keyup we never received (focus lost, session ended) is closed with a synthetic up.
+ *    A keyup we never received (focus lost, session ended) is closed with a synthetic up,
+ *    whose index is listed in meta.synthetic_up.
  *  - auto-repeat keydowns are not events; they are counted in marks as "repeat".
  */
 export class KeystrokeRecorder {
 	readonly events: KeyEvent[] = [];
 	readonly marks: Mark[] = [];
+	private synthetic = new Set<number>();
+	private composingIdx = new Set<number>();
 	private held = new Map<string, number>(); // slot -> index of its down in events
 	private lastT = -Infinity;
 	private composing = false;
@@ -55,6 +64,10 @@ export class KeystrokeRecorder {
 		this.events.push(e);
 	}
 
+	isSynthetic(i: number): boolean {
+		return this.synthetic.has(i);
+	}
+
 	mark(type: MarkType, timeStamp?: number, extra: Partial<Mark> = {}) {
 		this.marks.push({ type, t: this.time(timeStamp), ...extra });
 	}
@@ -71,10 +84,9 @@ export class KeystrokeRecorder {
 			this.closeSlot(s, t);
 		}
 		const composing = this.composing || ev.isComposing === true || ev.key === 'Process';
-		const e: KeyEvent = { type: 'down', code: ev.code || 'Unidentified', key: ev.key, t };
-		if (composing) e.composing = true;
+		if (composing) this.composingIdx.add(this.events.length);
 		this.held.set(s, this.events.length);
-		this.push(e);
+		this.push({ type: 'down', code: ev.code || 'Unidentified', key: ev.key, t });
 	}
 
 	keyup(ev: KeyLike) {
@@ -87,9 +99,8 @@ export class KeystrokeRecorder {
 		}
 		const downIdx = this.held.get(s)!;
 		this.held.delete(s);
-		const e: KeyEvent = { type: 'up', code: ev.code || 'Unidentified', key: ev.key, t };
-		if (this.events[downIdx].composing) e.composing = true;
-		this.push(e);
+		if (this.composingIdx.has(downIdx)) this.composingIdx.add(this.events.length);
+		this.push({ type: 'up', code: ev.code || 'Unidentified', key: ev.key, t });
 	}
 
 	private closeSlot(s: string, t: number) {
@@ -97,9 +108,9 @@ export class KeystrokeRecorder {
 		if (downIdx === undefined) return;
 		this.held.delete(s);
 		const down = this.events[downIdx];
-		const e: KeyEvent = { type: 'up', code: down.code, key: down.key, t, synthetic: true };
-		if (down.composing) e.composing = true;
-		this.push(e);
+		if (this.composingIdx.has(downIdx)) this.composingIdx.add(this.events.length);
+		this.synthetic.add(this.events.length);
+		this.push({ type: 'up', code: down.code, key: down.key, t });
 	}
 
 	/** Close every held key at time t with a synthetic up (focus lost, page hidden, submit). */
@@ -135,6 +146,8 @@ export class KeystrokeRecorder {
 		this.events.length = 0;
 		this.marks.length = 0;
 		this.held.clear();
+		this.synthetic.clear();
+		this.composingIdx.clear();
 		this.lastT = -Infinity;
 		this.composing = false;
 		this.startedAtWall = undefined;
@@ -148,23 +161,31 @@ export class KeystrokeRecorder {
 		session_id: string;
 		user_id: string;
 		device?: DeviceInfo;
+		prompt?: string | null;
 		task?: TaskInfo;
 		time_origin?: number;
-		source?: string;
 	}): Session {
 		if (this.held.size > 0) this.releaseAll(this.lastT);
+		const sorted = (xs: Set<number>) => [...xs].sort((a, b) => a - b);
 		const s: Session = {
-			schema: 'stylometry.session.v1',
+			schema_version: 1,
 			session_id: meta.session_id,
 			user_id: meta.user_id,
-			events: this.events.map((e) => ({ ...e })),
-			marks: this.marks.map((m) => ({ ...m }))
+			source: 'site',
+			device: deviceClass(meta.device),
+			prompt: meta.prompt ?? null,
+			meta: {
+				capture_version: 1,
+				marks: this.marks.map((m) => ({ ...m })),
+				synthetic_up: sorted(this.synthetic),
+				composing: sorted(this.composingIdx)
+			},
+			events: this.events.map((e) => ({ ...e }))
 		};
-		if (meta.device) s.device = meta.device;
-		if (meta.task) s.task = meta.task;
-		if (this.startedAtWall) s.started_at = this.startedAtWall;
-		if (meta.time_origin !== undefined) s.time_origin = round3(meta.time_origin);
-		if (meta.source) s.source = meta.source;
+		if (meta.device) s.meta.device_info = meta.device;
+		if (meta.task) s.meta.task = meta.task;
+		if (this.startedAtWall) s.meta.started_at = this.startedAtWall;
+		if (meta.time_origin !== undefined) s.meta.time_origin = round3(meta.time_origin);
 		return s;
 	}
 }

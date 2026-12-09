@@ -1,6 +1,6 @@
 """Convert the committed v1 samples to raw sessions.
 
-    python -m capture.convert_v1 backend/model/src/model/data datasets/v1-converted
+    python -m capture.convert_v1 backend/model/src/model/data data/site-v1
 
 Writes OUT_DIR/<user>/<session_id>.json for each input file plus OUT_DIR/REPORT.md
 with what could and could not be recovered.
@@ -73,11 +73,11 @@ def write_report(stats: dict, out_dir: Path) -> None:
         "## What could not be recovered",
         "",
         "- Shift, Backspace, wrong keys and auto-repeat: v1 only logged correct characters.",
-        "- event.code: inferred from the character assuming US QWERTY (`legacy.code_inferred`).",
+        "- event.code: inferred from the character assuming US QWERTY (`meta.legacy.code_inferred`).",
         "- The last key or two of most samples: v1 sent the sample before they were released.",
         "- Device, browser and timer precision: not recorded.",
         "",
-        "Each session carries its own counts under `legacy.report`.",
+        "Each session carries its own counts under `meta.legacy.report`.",
     ]
     if stats["problems"]:
         lines += ["", "## Files that failed validation", ""] + [f"- {p}" for p in stats["problems"]]

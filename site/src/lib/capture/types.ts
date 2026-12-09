@@ -9,16 +9,12 @@ export type KeyEventType = 'down' | 'up';
 
 export interface KeyEvent {
 	type: KeyEventType;
-	/** KeyboardEvent.code: the physical key, layout independent ("KeyA", "ShiftLeft"). */
+	/** KeyboardEvent.code: the physical key, layout independent ("KeyA", "ShiftLeft"). "Unidentified" when empty. */
 	code: string;
 	/** KeyboardEvent.key: what the key produced at that moment ("a", "A", "Shift", "Process"). */
 	key: string;
 	/** Event time in ms on the performance.now() clock (event.timeStamp when usable). */
 	t: number;
-	/** Set on an "up" the recorder had to invent because the real keyup never came (blur, end of session). */
-	synthetic?: true;
-	/** Set when the key was pressed during IME composition (key is usually "Process"). */
-	composing?: true;
 }
 
 export type MarkType =
@@ -52,6 +48,8 @@ export interface DeviceInfo {
 	language?: string;
 	/** True when the device reports a touch screen (mobile keyboards give poor key data). */
 	touch?: boolean;
+	/** True when the main pointer is coarse (a finger), i.e. a phone or tablet. */
+	coarse_pointer?: boolean;
 	/** Smallest step observed on performance.now(), in ms. Browsers coarsen timers (100 µs to 1 ms). */
 	timer_resolution_ms?: number;
 	cross_origin_isolated?: boolean;
@@ -65,25 +63,43 @@ export type TaskMode = 'fixed' | 'copy' | 'free';
 export interface TaskInfo {
 	mode: TaskMode;
 	prompt_id?: string;
-	/** The text the user was asked to type (copy modes) or the question they answered (free mode). */
-	prompt?: string;
+	/** Free mode: the question the user answered (the session's prompt is null). */
+	question?: string;
 	/** What was in the text box at submit time. */
 	text?: string;
 }
 
-export interface Session {
-	schema: 'stylometry.session.v1';
-	session_id: string;
-	user_id: string;
-	device?: DeviceInfo;
+/** Everything beyond the shared spec lives here (spec allows any object in meta). */
+export interface SessionMeta {
+	capture_version: 1;
+	device_info?: DeviceInfo;
 	task?: TaskInfo;
 	/** Wall clock at the first event, ISO 8601. */
 	started_at?: string;
 	/** performance.timeOrigin in Unix ms, so t + time_origin is wall-clock ms. */
 	time_origin?: number;
-	source?: string;
+	marks: Mark[];
+	/**
+	 * Indices into events of "up" events the recorder had to invent because the real keyup
+	 * never arrived (focus lost, tab hidden, same key pressed again, session ended).
+	 * Their t is when that happened, not a real release: mask those hold times.
+	 */
+	synthetic_up: number[];
+	/** Indices into events of keys pressed during IME composition. */
+	composing: number[];
+}
+
+/** docs/specs/event-schema.md (spec 1). additionalProperties is false: no other top-level fields. */
+export interface Session {
+	schema_version: 1;
+	session_id: string;
+	user_id: string;
+	source: 'site';
+	device: 'desktop' | 'mobile' | 'unknown';
+	/** Text the user was asked to type; null for free writing. */
+	prompt: string | null;
+	meta: SessionMeta;
 	events: KeyEvent[];
-	marks?: Mark[];
 }
 
 /** The subset of KeyboardEvent the recorder reads, so tests can pass plain objects. */

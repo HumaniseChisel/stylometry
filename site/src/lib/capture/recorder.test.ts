@@ -75,7 +75,7 @@ describe('KeystrokeRecorder', () => {
 		r.keyup(k('Backspace', 'Backspace', 650));
 		const s = session(r);
 		expect(s.events).toHaveLength(2);
-		expect(s.marks!.filter((m) => m.type === 'repeat')).toHaveLength(2);
+		expect(s.meta.marks.filter((m) => m.type === 'repeat')).toHaveLength(2);
 		expect(presses(s.events)[0].hold).toBe(550);
 	});
 
@@ -87,9 +87,9 @@ describe('KeystrokeRecorder', () => {
 		r.blur(130);
 		r.keyup(k('KeyA', 'a', 900)); // came back while still holding: no matching down any more
 		const s = session(r);
-		expect(s.events.filter((e) => e.synthetic)).toHaveLength(2);
+		expect(s.meta.synthetic_up).toEqual([2, 3]);
 		expect(s.events.slice(-2).map((e) => e.t)).toEqual([130, 130]);
-		expect(s.marks!.map((m) => m.type)).toEqual(['blur', 'orphan_up']);
+		expect(s.meta.marks.map((m) => m.type)).toEqual(['blur', 'orphan_up']);
 		expect(validateSession(s)).toEqual([]);
 	});
 
@@ -101,7 +101,8 @@ describe('KeystrokeRecorder', () => {
 		r.keyup(k('KeyA', 'a', 380));
 		const s = session(r);
 		expect(s.events.map((e) => e.type)).toEqual(['down', 'up', 'down', 'up']);
-		expect(s.events[1]).toMatchObject({ synthetic: true, t: 300 });
+		expect(s.events[1]).toMatchObject({ type: 'up', t: 300 });
+		expect(s.meta.synthetic_up).toEqual([1]);
 		expect(validateSession(s)).toEqual([]);
 	});
 
@@ -123,10 +124,8 @@ describe('KeystrokeRecorder', () => {
 		r.keydown(k('KeyA', 'a', 200));
 		r.keyup(k('KeyA', 'a', 260));
 		const s = session(r);
-		expect(s.events[0].composing).toBe(true);
-		expect(s.events[1].composing).toBe(true);
-		expect(s.events[2].composing).toBeUndefined();
-		expect(s.marks!.find((m) => m.type === 'composition_end')!.length).toBe(1);
+		expect(s.meta.composing).toEqual([0, 1]);
+		expect(s.meta.marks.find((m) => m.type === 'composition_end')!.length).toBe(1);
 	});
 
 	it('uses an empty code as Unidentified (virtual keyboards)', () => {
@@ -161,7 +160,9 @@ describe('KeystrokeRecorder', () => {
 		set(5000);
 		r.keydown(k('KeyA', 'a', 100));
 		const s = session(r);
-		expect(s.events.at(-1)).toMatchObject({ type: 'up', synthetic: true, t: 100 });
+		expect(s.events.at(-1)).toMatchObject({ type: 'up', t: 100 });
+		expect(s.meta.synthetic_up).toEqual([1]);
+		expect(presses(s.events, s.meta.synthetic_up)[0].synthetic).toBe(true);
 		expect(validateSession(s)).toEqual([]);
 	});
 
@@ -195,13 +196,20 @@ describe('KeystrokeRecorder', () => {
 });
 
 describe('shared fixtures', () => {
-	const dir = fileURLToPath(new URL('../../../../schema/fixtures', import.meta.url));
-	for (const kind of ['valid', 'invalid'] as const) {
-		for (const f of readdirSync(join(dir, kind))) {
+	const dir = fileURLToPath(new URL('../../../../tests/fixtures/sessions', import.meta.url));
+	const load = (kind: string, f: string) => JSON.parse(readFileSync(join(dir, kind, f), 'utf8'));
+	for (const kind of ['valid', 'invalid', 'strict_only'] as const) {
+		for (const f of readdirSync(join(dir, kind)).filter((f) => f.endsWith('.json'))) {
 			it(`${kind}/${f}`, () => {
-				const errs = validateSession(JSON.parse(readFileSync(join(dir, kind, f), 'utf8')));
-				if (kind === 'valid') expect(errs).toEqual([]);
-				else expect(errs.length).toBeGreaterThan(0);
+				const d = load(kind, f);
+				const strict = validateSession(d);
+				const loose = validateSession(d, { strictPairing: false });
+				if (kind === 'valid') expect([strict, loose]).toEqual([[], []]);
+				if (kind === 'invalid') expect(loose.length).toBeGreaterThan(0);
+				if (kind === 'strict_only') {
+					expect(strict.length).toBeGreaterThan(0);
+					expect(loose).toEqual([]);
+				}
 			});
 		}
 	}

@@ -1,8 +1,8 @@
-"""POST /sessions: store raw keystroke sessions (stylometry.session.v1).
+"""POST /sessions: store raw keystroke sessions (spec 1, docs/specs/event-schema.md).
 
-Storage is chosen with SESSION_STORE:
-- "local" (default): SESSIONS_DIR/<user>/<session_id>.json, SESSIONS_DIR defaults to backend/data/sessions
-- "s3": s3://$S3_BUCKET_NAME/sessions/v1/<user>/<session_id>.json
+Storage follows the spec layout <source>/<user_id>/<session_id>.json, chosen with SESSION_STORE:
+- "local" (default): under DATA_DIR, which defaults to the repo's data/ (gitignored)
+- "s3": s3://$S3_BUCKET_NAME/sessions/<source>/<user_id>/<session_id>.json
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from capture import validate_session
 router = APIRouter()
 
 MAX_BODY_BYTES = 20 * 1024 * 1024
-DEFAULT_DIR = Path(__file__).resolve().parents[3] / "data" / "sessions"
+DEFAULT_DIR = Path(__file__).resolve().parents[4] / "data"
 _SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
@@ -47,7 +47,7 @@ class LocalStore:
 
 
 class S3Store:
-    def __init__(self, bucket: str, prefix: str = "sessions/v1/"):
+    def __init__(self, bucket: str, prefix: str = "sessions/"):
         import boto3
         from botocore.client import Config
 
@@ -81,7 +81,7 @@ def get_store():
                 raise HTTPException(500, "SESSION_STORE=s3 but S3_BUCKET_NAME is not set")
             _store = S3Store(bucket)
         else:
-            _store = LocalStore(Path(os.getenv("SESSIONS_DIR", DEFAULT_DIR)))
+            _store = LocalStore(Path(os.getenv("DATA_DIR", DEFAULT_DIR)))
     return _store
 
 
@@ -105,12 +105,14 @@ async def post_session(request: Request):
     sid = session["session_id"]
     if not _SESSION_ID.match(sid):
         raise HTTPException(422, "session_id may only use letters, digits, '-' and '_'")
-    key = f"{user_slug(session['user_id'])}/{sid}.json"
+    if session.get("source") != "site":
+        raise HTTPException(422, 'source must be "site"')
+    key = f"site/{user_slug(session['user_id'])}/{sid}.json"
     store = get_store()
     if store.exists(key):
         # Clients retry after timeouts; the first copy wins.
         return JSONResponse({"session_id": sid, "stored": False, "duplicate": True})
-    session["received_at"] = datetime.now(timezone.utc).isoformat()
+    session.setdefault("meta", {})["received_at"] = datetime.now(timezone.utc).isoformat()
     where = store.put(key, json.dumps(session, separators=(",", ":")).encode())
     return JSONResponse(
         status_code=201,

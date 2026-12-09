@@ -10,13 +10,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-FIXTURES = Path(__file__).resolve().parents[3] / "schema" / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "sessions"
 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("SESSION_STORE", "local")
-    monkeypatch.setenv("SESSIONS_DIR", str(tmp_path))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import api.sessions as sessions
 
     sessions._store = None
@@ -35,9 +35,9 @@ def test_stores_valid_session(client):
     s = fixture("overlap.json")
     r = client.post("/sessions", json=s)
     assert r.status_code == 201, r.text
-    saved = json.loads((client.root / "alice" / "fx-overlap.json").read_text())
+    saved = json.loads((client.root / "site" / "alice" / "fx-overlap.json").read_text())
     assert saved["events"] == s["events"]
-    assert "received_at" in saved
+    assert "received_at" in saved["meta"]
 
 
 def test_duplicate_is_not_overwritten(client):
@@ -49,11 +49,20 @@ def test_duplicate_is_not_overwritten(client):
     assert r.status_code == 200 and r.json()["duplicate"] is True
 
 
-@pytest.mark.parametrize("path", sorted((FIXTURES / "invalid").glob("*.json")), ids=lambda p: p.name)
+@pytest.mark.parametrize(
+    "path",
+    sorted((FIXTURES / "invalid").glob("*.json")) + sorted((FIXTURES / "strict_only").glob("*.json")),
+    ids=lambda p: p.parent.name + "/" + p.name,
+)
 def test_rejects_invalid(client, path):
     r = client.post("/sessions", content=path.read_bytes(), headers={"content-type": "application/json"})
     assert r.status_code == 422
     assert not any(client.root.rglob("*.json"))
+
+
+def test_rejects_other_sources(client):
+    s = fixture("synthetic.json")  # no source
+    assert client.post("/sessions", json=s).status_code == 422
 
 
 def test_rejects_non_json(client):
@@ -63,8 +72,9 @@ def test_rejects_non_json(client):
 def test_path_safety(client):
     s = fixture("minimal.json")
     s["user_id"] = "../../etc"
+    s["source"] = "site"
     assert client.post("/sessions", json=s).status_code == 201
-    assert (client.root / "etc" / "fx-min.json").exists()
+    assert (client.root / "site" / "etc" / "fx-min.json").exists()
     s["session_id"] = "../x"
     assert client.post("/sessions", json=s).status_code == 422
 

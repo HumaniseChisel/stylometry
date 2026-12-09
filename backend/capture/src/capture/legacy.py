@@ -9,7 +9,7 @@ What v1 kept and what it lost:
 - Only correct characters of the prompt were logged. Shift, Backspace, wrong keys,
   auto-repeat and keys the page rejected were never recorded and cannot be recovered.
 - event.code was not stored. It is inferred from the character assuming a US QWERTY
-  layout (exact for the a-z/space pangram; marked in the session as code_inferred).
+  layout (exact for the a-z/space pangram; marked in meta.legacy.code_inferred).
 - Some samples hold a stale press left over from an earlier attempt (hold of several
   seconds, pressed before the sentence started). Those are dropped.
 - Many samples stop before the last key or two ("...lazy do"): the page sent them before
@@ -22,7 +22,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from .schema import SCHEMA, presses
+from .schema import SCHEMA_VERSION, presses
 
 PANGRAM = "the quick brown fox jumps over the lazy dog"
 STALE_HOLD_MS = 1000.0
@@ -131,16 +131,20 @@ def legacy_to_session(
         rep.notes.append("typed keys do not spell the prompt")
 
     session = {
-        "schema": SCHEMA,
+        "schema_version": SCHEMA_VERSION,
         "session_id": session_id,
         "user_id": user_id,
-        "source": "v1-converted",
-        "task": {"mode": "legacy", "prompt_id": "pangram-1", "prompt": prompt, "text": rep.text},
-        "legacy": {
-            "code_inferred": True,
-            "layout_assumed": "US QWERTY",
-            "only_correct_characters_logged": True,
-            "report": rep.as_dict(),
+        "source": "site-v1",
+        "device": "desktop",
+        "prompt": prompt,
+        "meta": {
+            "task": {"mode": "fixed", "prompt_id": "pangram-1", "text": rep.text},
+            "legacy": {
+                "code_inferred": True,
+                "layout_assumed": "US QWERTY",
+                "only_correct_characters_logged": True,
+                "report": rep.as_dict(),
+            },
         },
         "events": [e[3] for e in events],
     }
@@ -154,7 +158,12 @@ def session_to_legacy_logs(session: dict, clamp_flight: bool = True) -> list[dic
     order, flight = press - previous release, clamped to 0 like the v1 training data.
     Shift, Backspace and other named keys are left out because v1 never saw them.
     """
-    ps = [p for p in presses(session["events"]) if len(p.key) == 1 and not math.isnan(p.up)]
+    syn = (session.get("meta") or {}).get("synthetic_up") or []
+    ps = [
+        p
+        for p in presses(session["events"], syn)
+        if isinstance(p.key, str) and len(p.key) == 1 and not math.isnan(p.up) and not p.synthetic
+    ]
     ps.sort(key=lambda p: (p.up, p.down))
     out = []
     prev_up = None

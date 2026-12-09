@@ -14,6 +14,7 @@ export async function collectDevice(): Promise<DeviceInfo> {
 		platform: nav.userAgentData?.platform || nav.platform,
 		language: nav.language,
 		touch: (nav.maxTouchPoints ?? 0) > 0,
+		coarse_pointer: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches,
 		cross_origin_isolated: globalThis.crossOriginIsolated === true,
 		timer_resolution_ms: estimateResolution(() => performance.now()),
 		screen: { width: screen.width, height: screen.height, dpr: devicePixelRatio }
